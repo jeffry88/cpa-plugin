@@ -24,51 +24,51 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/hex-ci/cpa-plugin/releases/download/workbuddy-v0.13.1/workbuddy_0.13.1_linux_amd64.zip",
-            "sha256": "4d740a1b9346c6ea1b32159f0630f7a6e5a81f68c5d824aca81b99b615a46c69",
-            "size": 3431695
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.2/workbuddy_0.13.2_linux_amd64.zip",
+            "sha256": "d253851397ed6c1b31d003573c65fb119f19500f6e458ee761b7b528e2bdbe1c",
+            "size": 3434777
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/hex-ci/cpa-plugin/releases/download/workbuddy-v0.13.1/workbuddy_0.13.1_linux_arm64.zip",
-            "sha256": "2690114368a0f414c200f9c0d45a5ffb44ae668dec75be9c60cf2523bf1893f2",
-            "size": 3113263
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.2/workbuddy_0.13.2_linux_arm64.zip",
+            "sha256": "f45cec7325ddc8929d461b9b72587d8f5ef1309a558aa7276a500a59e54c25bf",
+            "size": 3117346
           },
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/hex-ci/cpa-plugin/releases/download/workbuddy-v0.13.1/workbuddy_0.13.1_darwin_amd64.zip",
-            "sha256": "3488bd5991a4ea19aaa6cc03c9cdbfe6d75c065b9c2363ba27f372b3b61535ff",
-            "size": 3264269
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.2/workbuddy_0.13.2_darwin_amd64.zip",
+            "sha256": "c3050b7ef0cf833b0e41d1da686a14c2e39111da71ab3f12a802b28c781ba773",
+            "size": 3267743
           },
           {
             "goos": "darwin",
             "goarch": "arm64",
-            "url": "https://github.com/hex-ci/cpa-plugin/releases/download/workbuddy-v0.13.1/workbuddy_0.13.1_darwin_arm64.zip",
-            "sha256": "fe44bdf161a6765f29ab551513a27310ad796f2193bf8aac4be49876ba60e7fb",
-            "size": 3008703
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.2/workbuddy_0.13.2_darwin_arm64.zip",
+            "sha256": "ac119ccb64f67ecc4250cfcb9047f728d49084597c2211fc969f634da7a6ccae",
+            "size": 3013549
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/hex-ci/cpa-plugin/releases/download/workbuddy-v0.13.1/workbuddy_0.13.1_windows_amd64.zip",
-            "sha256": "0cdff2610bfbfe58d64fb826dfb07ec23597d4d9bc62007bb1a74ce7e37e5592",
-            "size": 3349852
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.2/workbuddy_0.13.2_windows_amd64.zip",
+            "sha256": "ce676bd470eb33dba628bd106a18bee5eb550c31b1008f3b6d9382b0b92e328b",
+            "size": 3354429
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/hex-ci/cpa-plugin/releases/download/workbuddy-v0.13.1/workbuddy_0.13.1_windows_arm64.zip",
-            "sha256": "2c7c733642f447709277cb7db59aaf1529811aaf90ab347b1707ad59489248e1",
-            "size": 3089550
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.2/workbuddy_0.13.2_windows_arm64.zip",
+            "sha256": "ed871f8b7f4a6576a16db52addea5a4dff01435036bdc6b8f82d476cbc8d63e9",
+            "size": 3092410
           },
           {
             "goos": "freebsd",
             "goarch": "amd64",
-            "url": "https://github.com/hex-ci/cpa-plugin/releases/download/workbuddy-v0.13.1/workbuddy_0.13.1_freebsd_amd64.zip",
-            "sha256": "be6e1685c33141b0f74e102e444a174c6b8c463df66f9de9309b27743ce5016e",
-            "size": 3348410
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.2/workbuddy_0.13.2_freebsd_amd64.zip",
+            "sha256": "340f47cd4b75a0a83e8ef909ea7622d7b3452a5884e4d2371b13e0ea3ec74ebb",
+            "size": 3351812
           }
         ]
       }
