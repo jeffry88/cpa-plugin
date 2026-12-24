@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -378,7 +379,7 @@ func handlePollLogin(raw []byte) ([]byte, error) {
 	loginStates.Delete(state)
 	return okEnvelope(pluginapi.AuthLoginPollResponse{
 		Status: pluginapi.AuthLoginStatusSuccess,
-		Auth:   toAuthDataForLoginPoll(sa),
+		Auth:   toAuthDataForLoginPollUpdatingExisting(sa),
 	})
 }
 
@@ -386,6 +387,208 @@ func toAuthDataForLoginPoll(sa *storedAuth) pluginapi.AuthData {
 	ad := toAuthData(sa)
 	ad.ID = ""
 	return ad
+}
+
+// Indirections for tests to stub host auth RPCs without a live host.
+var (
+	loginPollHostAuthList        = hostAuthListAll
+	loginPollHostAuthGetPhysical = hostAuthGetPhysical
+)
+
+// toAuthDataForLoginPollUpdatingExisting reuses the existing file name and
+// user-owned metadata of an already-stored credential for the same account UID,
+// so re-OAuth overwrites the original (possibly disabled) auth file in place
+// instead of leaving it behind or dropping weight/priority/proxy_url settings.
+// Any lookup failure falls back to the default login-poll AuthData.
+func toAuthDataForLoginPollUpdatingExisting(sa *storedAuth) pluginapi.AuthData {
+	ad, occupied := resolveLoginPollExisting(sa)
+	if ad != nil {
+		return *ad
+	}
+	fallback := toAuthDataForLoginPoll(sa)
+	if occupied != nil {
+		// Avoid overwriting a file that already belongs to another account when
+		// the default canonical name is already taken.
+		fallback.FileName = safeLoginPollFallbackFileName(sa, occupied)
+	}
+	return fallback
+}
+
+func existingAuthDataForLoginPoll(sa *storedAuth) *pluginapi.AuthData {
+	ad, _ := resolveLoginPollExisting(sa)
+	return ad
+}
+
+// resolveLoginPollExisting returns the existing AuthData to overwrite and the
+// set of lower-cased entry names occupying authDir (nil if host list failed).
+func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]bool) {
+	if sa == nil {
+		return nil, nil
+	}
+	uid := strings.TrimSpace(sa.Account.UID)
+	if uid == "" {
+		return nil, nil
+	}
+	files, err := loginPollHostAuthList()
+	if err != nil {
+		return nil, nil
+	}
+	occupied := make(map[string]bool, len(files))
+	for _, f := range files {
+		if name := strings.TrimSpace(f.Name); name != "" {
+			occupied[strings.ToLower(name)] = true
+		}
+	}
+	if len(files) == 0 {
+		return nil, occupied
+	}
+
+	canonicalName := authFileNameFor(sa)
+	// Ownership follows handleParseAuth (main.go:690-705): explicit non-workbuddy
+	// Type/Provider rejects the entry; only when both are empty do we fall back
+	// to the filename prefix / legacy-name rule.
+	ownershipFieldsAreWB := func(f pluginapi.HostAuthFileEntry) bool {
+		typ := strings.TrimSpace(f.Type)
+		prov := strings.TrimSpace(f.Provider)
+		if typ != "" && !strings.EqualFold(typ, providerName) {
+			return false
+		}
+		if prov != "" && !strings.EqualFold(prov, providerName) {
+			return false
+		}
+		return true
+	}
+	hasExplicitWBType := func(f pluginapi.HostAuthFileEntry) bool {
+		return strings.TrimSpace(f.Type) != "" || strings.TrimSpace(f.Provider) != ""
+	}
+	isWBEntry := func(f pluginapi.HostAuthFileEntry) bool {
+		if !ownershipFieldsAreWB(f) {
+			return false
+		}
+		if hasExplicitWBType(f) {
+			return true
+		}
+		return isWorkbuddyAuthListName(f.Name)
+	}
+	isValidName := func(name string, f pluginapi.HostAuthFileEntry) bool {
+		name = strings.TrimSpace(name)
+		if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) ||
+			!strings.HasSuffix(strings.ToLower(name), ".json") {
+			return false
+		}
+		if !ownershipFieldsAreWB(f) {
+			return false
+		}
+		if hasExplicitWBType(f) {
+			return true
+		}
+		return isWorkbuddyAuthListName(name)
+	}
+	// tryCandidate reads the physical file and ONLY accepts it when its stored
+	// UID matches uid exactly and names/provider ownership are consistent.
+	tryCandidate := func(f pluginapi.HostAuthFileEntry) *pluginapi.AuthData {
+		if strings.TrimSpace(f.AuthIndex) == "" || !isWBEntry(f) {
+			return nil
+		}
+		listName := strings.TrimSpace(f.Name)
+		if listName != "" && !isValidName(listName, f) {
+			return nil
+		}
+		phys, err := loginPollHostAuthGetPhysical(f.AuthIndex)
+		if err != nil || phys == nil {
+			return nil
+		}
+		var probeType struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(phys.JSON, &probeType); err != nil {
+			return nil
+		}
+		if pt := strings.TrimSpace(probeType.Type); pt != "" && !strings.EqualFold(pt, providerName) {
+			return nil
+		}
+		physName := strings.TrimSpace(phys.Name)
+		if physName != "" && listName != "" && !strings.EqualFold(physName, listName) {
+			return nil
+		}
+		name := listName
+		if name == "" {
+			name = physName
+			if !isValidName(name, f) {
+				return nil
+			}
+		}
+		stored, err := parseStored(phys.JSON)
+		if err != nil || strings.TrimSpace(stored.Account.UID) != uid {
+			return nil
+		}
+		carrier := parseAuthMetadataCarrier(phys.JSON)
+		ad := toAuthDataOpts(sa, nil, false, carrier)
+		ad.ID = ""
+		ad.FileName = name
+		return &ad
+	}
+
+	// Fast path: only probe entries whose name is the canonical file name.
+	for _, f := range files {
+		if !strings.EqualFold(strings.TrimSpace(f.Name), canonicalName) || !isWBEntry(f) {
+			continue
+		}
+		if ad := tryCandidate(f); ad != nil {
+			return ad, occupied
+		}
+	}
+
+	// Remaining candidates: non-legacy names (including empty list Name whose
+	// final name comes from phys.Name) first, then legacy workbuddy.json.
+	// Canonical-named entries were already verified above and are not retried.
+	rest := make([]pluginapi.HostAuthFileEntry, 0)
+	for _, f := range files {
+		if !isWBEntry(f) || strings.TrimSpace(f.AuthIndex) == "" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(f.Name), canonicalName) {
+			continue
+		}
+		rest = append(rest, f)
+	}
+	for priority := 1; priority <= 2; priority++ {
+		for _, f := range rest {
+			name := strings.TrimSpace(f.Name)
+			p := 1
+			if isLegacyWorkbuddyAuthName(name) {
+				p = 2
+			}
+			if p != priority {
+				continue
+			}
+			if ad := tryCandidate(f); ad != nil {
+				return ad, occupied
+			}
+		}
+	}
+	return nil, occupied
+}
+
+// safeLoginPollFallbackFileName picks workbuddy-<uid>.json when free, else
+// workbuddy-<uid>-2.json … -50.json, so a collision never overwrites another
+// account's file. List-failure callers pass nil and keep the default name.
+func safeLoginPollFallbackFileName(sa *storedAuth, occupied map[string]bool) string {
+	def := toAuthDataForLoginPoll(sa).FileName
+	if occupied == nil || sa == nil {
+		return def
+	}
+	stem := strings.TrimSuffix(authFileNameFor(sa), ".json")
+	for i := 1; i <= 50; i++ {
+		name := stem + ".json"
+		if i > 1 {
+			name = fmt.Sprintf("%s-%d.json", stem, i)
+		}
+		if !occupied[strings.ToLower(name)] {
+			return name
+		}
+	}
+	return def
 }
 
 func handleRefreshAuth(raw []byte) ([]byte, error) {

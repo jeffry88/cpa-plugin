@@ -59,6 +59,25 @@ func hostAuthList() ([]pluginapi.HostAuthFileEntry, error) {
 	return out, nil
 }
 
+// hostAuthListAll returns host-listed auth entries without filename-prefix
+// filtering, so renamed files carrying type/provider "workbuddy" are visible.
+// Callers must still filter candidates before reading or mutating them.
+func hostAuthListAll() ([]pluginapi.HostAuthFileEntry, error) {
+	raw, err := hostCall(pluginabi.MethodHostAuthList, nil)
+	if err != nil {
+		return nil, err
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil || !env.OK {
+		return nil, fmt.Errorf("host.auth.list: bad envelope")
+	}
+	var resp rpcHostAuthListResponse
+	if err := json.Unmarshal(env.Result, &resp); err != nil {
+		return nil, err
+	}
+	return append([]pluginapi.HostAuthFileEntry(nil), resp.Files...), nil
+}
+
 // hostAuthGet fetches the credential JSON for one auth index.
 func hostAuthGet(authIndex string) (*storedAuth, error) {
 	phys, err := hostAuthGetPhysical(authIndex)
