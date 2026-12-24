@@ -99,12 +99,12 @@ jobs:
           - id: workbuddy
             goos: darwin
             goarch: amd64
-            runner: macos-15-intel
+            runner: macos-26-intel
             ext: dylib
           - id: workbuddy
             goos: darwin
             goarch: arm64
-            runner: macos-15-intel
+            runner: macos-26-intel
             ext: dylib
           - id: workbuddy
             goos: windows
@@ -125,12 +125,12 @@ jobs:
           - id: qoder
             goos: darwin
             goarch: amd64
-            runner: macos-15-intel
+            runner: macos-26-intel
             ext: dylib
           - id: qoder
             goos: darwin
             goarch: arm64
-            runner: macos-15-intel
+            runner: macos-26-intel
             ext: dylib
           - id: qoder
             goos: windows
@@ -151,12 +151,12 @@ jobs:
           - id: qwenwork
             goos: darwin
             goarch: amd64
-            runner: macos-15-intel
+            runner: macos-26-intel
             ext: dylib
           - id: qwenwork
             goos: darwin
             goarch: arm64
-            runner: macos-15-intel
+            runner: macos-26-intel
             ext: dylib
           - id: qwenwork
             goos: windows
@@ -177,12 +177,12 @@ jobs:
           - id: traework
             goos: darwin
             goarch: amd64
-            runner: macos-15-intel
+            runner: macos-26-intel
             ext: dylib
           - id: traework
             goos: darwin
             goarch: arm64
-            runner: macos-15-intel
+            runner: macos-26-intel
             ext: dylib
           - id: traework
             goos: windows
