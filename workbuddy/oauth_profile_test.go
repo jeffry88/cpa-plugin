@@ -347,10 +347,10 @@ func TestDesktopVersionOverrideAcrossProfilesAndLoginURL(t *testing.T) {
 			t.Fatalf("%s profile version/UA = %q / %q, want %q", mode, p.desktopVersion, p.userAgent, wantUA)
 		}
 		if got := desktopVersionForSettings(oauthClientSettings{mode: mode, version: "5.13.2.46730741"}); got != "5.13.2.46730741" {
-			t.Fatalf("desktopVersionForMode(%s) = %q", mode, got)
+			t.Fatalf("desktopVersionForSettings(%s) = %q", mode, got)
 		}
 	}
-	if got := oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeCLI}).userAgent; got != clientUA {
+	if got := oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeCLI, version: "5.13.2.46730741"}).userAgent; got != clientUA {
 		t.Fatalf("cli UA must stay %q, got %q", clientUA, got)
 	}
 
