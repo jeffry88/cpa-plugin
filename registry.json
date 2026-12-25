@@ -6,7 +6,7 @@
       "name": "WorkBuddy",
       "description": "Tencent CodeBuddy (WorkBuddy) OAuth provider for CLIProxyAPI: multi-account login, dynamic models, chat executor, CN daily check-in, credit lifecycle (disable CN / delete Global when exhausted), credits panel with CN/Global filters and client-shaped per-group usage breakdown, optional credits-aware scheduler.",
       "author": "jeffry88",
-      "version": "0.13.3",
+      "version": "0.13.4",
       "repository": "https://github.com/jeffry88/cpa-plugin",
       "logo": "https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/WorkBuddy.png",
       "homepage": "https://github.com/jeffry88/cpa-plugin/tree/main/workbuddy",
@@ -24,51 +24,51 @@
           {
             "goos": "linux",
             "goarch": "amd64",
-            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.3/workbuddy_0.13.3_linux_amd64.zip",
-            "sha256": "f6d61fd5b850169a29d76bc5e36507b9a2c3b17ae33e5c04f21e4006dce20196",
-            "size": 3442541
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.4/workbuddy_0.13.4_linux_amd64.zip",
+            "sha256": "44a7041b48ab97ee85098e1a700388821f70dd1e2702256106ed0ecc98114fc7",
+            "size": 3445096
           },
           {
             "goos": "linux",
             "goarch": "arm64",
-            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.3/workbuddy_0.13.3_linux_arm64.zip",
-            "sha256": "25976af4c3a13b5f8dfdd39e418aef1ed3fbd280541632f86dbb751c6fa11c5d",
-            "size": 3124217
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.4/workbuddy_0.13.4_linux_arm64.zip",
+            "sha256": "cbe15f6224bdaa04b65104a574b5d573156d8ebd654a3ce431401c9a728195df",
+            "size": 3126535
           },
           {
             "goos": "darwin",
             "goarch": "amd64",
-            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.3/workbuddy_0.13.3_darwin_amd64.zip",
-            "sha256": "4c4fa19178883bf37a164915da9cfb88b77188cde065bbb1c7fb0117b1ba7e77",
-            "size": 3275287
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.4/workbuddy_0.13.4_darwin_amd64.zip",
+            "sha256": "27a056526af9e59286fe63df89396d7d3f52552b62ec8d506810ae92eb186ba5",
+            "size": 3278534
           },
           {
             "goos": "darwin",
             "goarch": "arm64",
-            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.3/workbuddy_0.13.3_darwin_arm64.zip",
-            "sha256": "334728b5801af6a9b5957c8c9ab791c37bada5c39d4308b3b96f3e329eddd7ec",
-            "size": 3020237
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.4/workbuddy_0.13.4_darwin_arm64.zip",
+            "sha256": "53191e04e5ca8e61fd23d611783b5d64251fbc3112676f27e79666d7bebe173e",
+            "size": 3023450
           },
           {
             "goos": "windows",
             "goarch": "amd64",
-            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.3/workbuddy_0.13.3_windows_amd64.zip",
-            "sha256": "eabdd8fb6e8ebffd81332798baeca6fb48bfbe04b280a192b7b224536a5b5de2",
-            "size": 3360588
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.4/workbuddy_0.13.4_windows_amd64.zip",
+            "sha256": "faec126000c7bbe82aed51adedf4a866e7a5033a75463375098b0abbe26f4c59",
+            "size": 3361980
           },
           {
             "goos": "windows",
             "goarch": "arm64",
-            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.3/workbuddy_0.13.3_windows_arm64.zip",
-            "sha256": "ef94bfa9fb0340e9ceefcb2178ed5ab551e33881f3300fdef955bf8403e7f47e",
-            "size": 3100319
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.4/workbuddy_0.13.4_windows_arm64.zip",
+            "sha256": "b019d9d690fa394540a6f03ff0351c9f2fa47ba1c55ab4367e8afba2f098a8cd",
+            "size": 3102573
           },
           {
             "goos": "freebsd",
             "goarch": "amd64",
-            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.3/workbuddy_0.13.3_freebsd_amd64.zip",
-            "sha256": "8fd31a91135a976a85debe438815bb4c235a06deaa73e22b9501e47df410e6b8",
-            "size": 3357905
+            "url": "https://github.com/jeffry88/cpa-plugin/releases/download/workbuddy-v0.13.4/workbuddy_0.13.4_freebsd_amd64.zip",
+            "sha256": "4b4408c7f01129a4146bf4ee876763860245ee5171cbd17e6b31abdd2d3e8143",
+            "size": 3362619
           }
         ]
       }
