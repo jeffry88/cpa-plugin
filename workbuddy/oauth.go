@@ -110,14 +110,32 @@ const (
 	desktopCLISegment       = "CLI/2.115.0"
 )
 
-// desktopVersionForMode resolves the desktop version for a login channel:
-// oauth_client_version config overrides both desktop channels; empty uses the
-// per-channel built-in default.
-func desktopVersionForMode(mode string) string {
-	if features := currentFeatureRuntime(); features != nil && features.oauthClientVersion != "" {
-		return features.oauthClientVersion
+// oauthClientSettings is one immutable config snapshot pairing login mode and
+// custom desktop version so callers never mix mode from one reload with
+// version from another.
+type oauthClientSettings struct {
+	mode    string
+	version string
+}
+
+func currentOAuthClientSettings() oauthClientSettings {
+	s := oauthClientSettings{mode: oauthClientModeCLI}
+	if features := currentFeatureRuntime(); features != nil {
+		if features.oauthClientMode != "" {
+			s.mode = features.oauthClientMode
+		}
+		s.version = features.oauthClientVersion
 	}
-	if mode == oauthClientModeWorkBuddyAI {
+	return s
+}
+
+// desktopVersionForSettings resolves the desktop version from one config snapshot:
+// oauth_client_version overrides both desktop channels; empty uses per-channel default.
+func desktopVersionForSettings(settings oauthClientSettings) string {
+	if settings.version != "" {
+		return settings.version
+	}
+	if settings.mode == oauthClientModeWorkBuddyAI {
 		return defaultDesktopVersionAI
 	}
 	return defaultDesktopVersionCN
@@ -127,15 +145,15 @@ func desktopUserAgent(version string) string {
 	return "WorkBuddy/" + version + " WorkBuddy/" + version + " " + desktopCLISegment
 }
 
-// oauthProfileForMode returns the login request profile for one client mode.
-// Desktop logins are region split: workbuddy uses the CN gateway with
-// platform=workbuddy, workbuddy-ai the international gateway with
+// oauthProfileForSettings builds the login request profile from one snapshot's
+// mode and version. Desktop logins are region split: workbuddy uses the CN
+// gateway with platform=workbuddy, workbuddy-ai the international gateway with
 // platform=workbuddy-ai. Everything downstream keys off the token response's
 // domain field, so the profile only has to pick the right gateway.
-func oauthProfileForMode(mode string) oauthRequestProfile {
-	switch mode {
+func oauthProfileForSettings(settings oauthClientSettings) oauthRequestProfile {
+	switch settings.mode {
 	case oauthClientModeWorkBuddy:
-		v := desktopVersionForMode(oauthClientModeWorkBuddy)
+		v := desktopVersionForSettings(settings)
 		return oauthRequestProfile{
 			mode:           oauthClientModeWorkBuddy,
 			base:           upstreamBaseCN,
@@ -145,7 +163,7 @@ func oauthProfileForMode(mode string) oauthRequestProfile {
 			desktopVersion: v,
 		}
 	case oauthClientModeWorkBuddyAI:
-		v := desktopVersionForMode(oauthClientModeWorkBuddyAI)
+		v := desktopVersionForSettings(settings)
 		return oauthRequestProfile{
 			mode:           oauthClientModeWorkBuddyAI,
 			base:           upstreamBaseGlobal,
@@ -279,11 +297,8 @@ func handleStartLogin(_ []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("auth state failed: %w", err)
 	}
-	mode := oauthClientModeCLI
-	if features := currentFeatureRuntime(); features != nil {
-		mode = features.oauthClientMode
-	}
-	profile := oauthProfileForMode(mode)
+	settings := currentOAuthClientSettings()
+	profile := oauthProfileForSettings(settings)
 	stateReq, err := buildAuthStateRequest(profile)
 	if err != nil {
 		return nil, fmt.Errorf("auth state failed: %w", err)
@@ -342,7 +357,7 @@ func handlePollLogin(raw []byte) ([]byte, error) {
 	}
 	profile := lc.profile
 	if profile.mode == "" {
-		profile = oauthProfileForMode(oauthClientModeCLI)
+		profile = oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeCLI})
 	}
 	pollClient, err := loginClientForCurrentRouting(lc)
 	if err != nil {

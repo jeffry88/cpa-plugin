@@ -136,8 +136,8 @@ plugins:
       usage_report_key: ""
 
       # 插件层 management 鉴权。设置后所有 /v0/management/plugins/workbuddy/*
-      # 写端点要求该 Bearer token。空（默认）则只靠宿主 management middleware。
-      # 也可从 WB_MANAGEMENT_KEY 环境变量读。
+      # 管理 API 路由（含 GET）都要求该 Bearer token；仅静态面板资源路由例外。
+      # 空（默认）则只靠宿主 management middleware，也可从 WB_MANAGEMENT_KEY 环境变量读。
       management_key: ""
 ```
 

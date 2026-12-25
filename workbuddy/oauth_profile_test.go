@@ -12,7 +12,7 @@ import (
 )
 
 func TestCLIProfilePreservesCurrentOAuthStateRequest(t *testing.T) {
-	req, err := buildAuthStateRequest(oauthProfileForMode(oauthClientModeCLI))
+	req, err := buildAuthStateRequest(oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeCLI}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestCLIProfilePreservesCurrentOAuthStateRequest(t *testing.T) {
 }
 
 func TestWorkBuddyProfileBuildsDesktopStateRequest(t *testing.T) {
-	req, err := buildAuthStateRequest(oauthProfileForMode(oauthClientModeWorkBuddy))
+	req, err := buildAuthStateRequest(oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeWorkBuddy}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestWorkBuddyProfileBuildsDesktopStateRequest(t *testing.T) {
 }
 
 func TestWorkBuddyAIProfileBuildsInternationalStateRequest(t *testing.T) {
-	req, err := buildAuthStateRequest(oauthProfileForMode(oauthClientModeWorkBuddyAI))
+	req, err := buildAuthStateRequest(oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeWorkBuddyAI}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAuthEndpointsFollowProfileGateway(t *testing.T) {
 		{oauthClientModeWorkBuddyAI, upstreamBaseGlobal, upstreamBaseGlobal + pluginAuthStatePath + "?platform=workbuddy-ai"},
 	}
 	for _, tc := range cases {
-		profile := oauthProfileForMode(tc.mode)
+		profile := oauthProfileForSettings(oauthClientSettings{mode: tc.mode})
 		if profile.stateURL != tc.state {
 			t.Errorf("%s stateURL = %q, want %q", tc.mode, profile.stateURL, tc.state)
 		}
@@ -327,10 +327,10 @@ func TestDesktopVersionOverrideAcrossProfilesAndLoginURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	featureRuntime.Store(emptyCfg)
-	if got := oauthProfileForMode(oauthClientModeWorkBuddy).userAgent; got != "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.115.0" {
+	if got := oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeWorkBuddy}).userAgent; got != "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.115.0" {
 		t.Fatalf("workbuddy fallback UA = %q", got)
 	}
-	if got := oauthProfileForMode(oauthClientModeWorkBuddyAI).userAgent; got != "WorkBuddy/5.13.4 WorkBuddy/5.13.4 CLI/2.115.0" {
+	if got := oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeWorkBuddyAI}).userAgent; got != "WorkBuddy/5.13.4 WorkBuddy/5.13.4 CLI/2.115.0" {
 		t.Fatalf("workbuddy-ai fallback UA = %q", got)
 	}
 
@@ -342,15 +342,15 @@ func TestDesktopVersionOverrideAcrossProfilesAndLoginURL(t *testing.T) {
 	featureRuntime.Store(overrideCfg)
 	const wantUA = "WorkBuddy/5.13.2.46730741 WorkBuddy/5.13.2.46730741 CLI/2.115.0"
 	for _, mode := range []string{oauthClientModeWorkBuddy, oauthClientModeWorkBuddyAI} {
-		p := oauthProfileForMode(mode)
+		p := oauthProfileForSettings(oauthClientSettings{mode: mode, version: overrideCfg.oauthClientVersion})
 		if p.userAgent != wantUA || p.desktopVersion != "5.13.2.46730741" {
 			t.Fatalf("%s profile version/UA = %q / %q, want %q", mode, p.desktopVersion, p.userAgent, wantUA)
 		}
-		if got := desktopVersionForMode(mode); got != "5.13.2.46730741" {
+		if got := desktopVersionForSettings(oauthClientSettings{mode: mode, version: "5.13.2.46730741"}); got != "5.13.2.46730741" {
 			t.Fatalf("desktopVersionForMode(%s) = %q", mode, got)
 		}
 	}
-	if got := oauthProfileForMode(oauthClientModeCLI).userAgent; got != clientUA {
+	if got := oauthProfileForSettings(oauthClientSettings{mode: oauthClientModeCLI}).userAgent; got != clientUA {
 		t.Fatalf("cli UA must stay %q, got %q", clientUA, got)
 	}
 

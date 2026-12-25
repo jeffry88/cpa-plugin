@@ -113,7 +113,8 @@ func TestParseFeatureRuntimeOAuthClientVersion(t *testing.T) {
 			t.Fatalf("empty oauth_client_version stored as %q, want empty (runtime fallback)", cfg.oauthClientVersion)
 		}
 	}
-	for _, v := range []string{"5.13.2", "5.13.2.46730741", "5.13"} {
+	v32 := strings.Repeat("1", 26) + ".2.3.4" // len 32, 4 segments
+	for _, v := range []string{"5.13.2", "5.13.2.46730741", "5.13", v32} {
 		cfg, err := parseFeatureRuntime([]byte("oauth_client_version: " + v + "\n"))
 		if err != nil {
 			t.Fatalf("valid oauth_client_version %q rejected: %v", v, err)
@@ -122,18 +123,21 @@ func TestParseFeatureRuntimeOAuthClientVersion(t *testing.T) {
 			t.Fatalf("oauthClientVersion = %q, want %q", cfg.oauthClientVersion, v)
 		}
 	}
+	v33 := v32 + "5" // 33 chars, still 4 segments -> fails purely on length
 	for _, v := range []string{
 		"5.13 .2", "5.13.2 x", "5", "5.", ".5", "5.13.2.1.4", "abc", "5..13", "5.13.2\r\n5.14", "5.13.2\t5.14",
-		"1.2.3.4.5.6.7.8.9.0.1.2.3.4.5.6", // >32 chars
+		"1.2.3.4.5.6.7.8.9.0.1.2.3.4.5.6", // too many segments (>4)
+		v33,                               // 33 chars (>32)
 	} {
 		raw := []byte(fmt.Sprintf("oauth_client_version: %q\n", v))
 		if _, err := parseFeatureRuntime(raw); err == nil {
 			t.Fatalf("invalid oauth_client_version %q accepted (raw=%q)", v, raw)
-		} else if !strings.Contains(err.Error(), "oauth_client_version must be a dotted numeric version like 5.13.2") {
+		} else if !strings.Contains(err.Error(), oauthClientVersionConfigKey+" must be a dotted numeric version like 5.13.2") {
 			t.Fatalf("unexpected error for %q: %v", v, err)
 		}
 	}
 }
+
 func TestDesensitizeMatcherIsLiteralCaseInsensitiveConvergentAndIdempotent(t *testing.T) {
 	cfg, err := parseFeatureRuntime([]byte("desensitize: true\ndesensitize_terms: [exploit, DDoS, DoS, kill, attack, noreply@anthropic.com, Anthropic, abc, bcd, 'a+b', Codex, codex]\n"))
 	if err != nil {

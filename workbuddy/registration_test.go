@@ -25,8 +25,11 @@ func TestRegistrationConfigFieldsMatchImplementedConfig(t *testing.T) {
 		case "proxy_url":
 			t.Fatal("proxy_url alias must not be registered")
 		case "scheduler_mode":
-			if strings.Contains(strings.ToLower(field.Description), "highest remaining") {
-				t.Fatal("scheduler_mode description advertises unimplemented highest-credit ranking")
+			desc := strings.ToLower(field.Description)
+			for _, banned := range []string{"highest remaining", "最高剩余", "剩余额度最高", "剩余最高", "按剩余额度排序", "最高积分"} {
+				if strings.Contains(desc, banned) {
+					t.Fatalf("scheduler_mode description advertises unimplemented highest-credit ranking (%q)", banned)
+				}
 			}
 			if !strings.Contains(field.Description, "面板选中") {
 				t.Fatal("scheduler_mode description must document panel-selected routing")
@@ -46,6 +49,31 @@ func TestRegistrationConfigFieldsMatchImplementedConfig(t *testing.T) {
 		if !strings.Contains(proxyDescription, required) {
 			t.Errorf("proxy-url description missing %q: %q", required, proxyDescription)
 		}
+	}
+}
+
+func TestRegistrationDescriptionsMatchEnterpriseAndManagementSemantics(t *testing.T) {
+	got := make(map[string]string)
+	for _, field := range wbRegistration().Metadata.ConfigFields {
+		got[field.Name] = field.Description
+	}
+	for _, sub := range []string{"未设置", "enterpriseId", "显式 true", "Global", "显式 false", "404", "其他错误"} {
+		if !strings.Contains(got["enterprise_credits"], sub) {
+			t.Errorf("enterprise_credits description missing %q: %s", sub, got["enterprise_credits"])
+		}
+	}
+	for _, sub := range []string{"GET", "静态面板资源"} {
+		if !strings.Contains(got["management_key"], sub) {
+			t.Errorf("management_key description missing %q: %s", sub, got["management_key"])
+		}
+	}
+	for _, key := range []string{"checkin_auto", "lifecycle_auto"} {
+		if !strings.Contains(got[key], "企业账号") || !strings.Contains(got[key], "跳过") {
+			t.Errorf("%s description missing enterprise skip note: %s", key, got[key])
+		}
+	}
+	if !strings.Contains(got["usage_report_url"], "CPAMP_USAGE_IMPORT_URL") {
+		t.Errorf("usage_report_url description missing CPAMP_USAGE_IMPORT_URL: %s", got["usage_report_url"])
 	}
 }
 

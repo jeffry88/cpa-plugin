@@ -155,10 +155,10 @@ plugins:
       usage_report_url: "http://<your CPAMP host>:<port>/v0/management/usage/import"
       usage_report_key: ""
 
-      # Plugin-layer management auth. When set, all mutating endpoints under
-      # /v0/management/plugins/workbuddy/* require this Bearer token.
-      # When empty (default) the host's management middleware is the only
-      # guard. Also readable from WB_MANAGEMENT_KEY env var.
+      # Plugin-layer management auth. When set, every management API route
+      # under /v0/management/plugins/workbuddy/* (including GET) requires this
+      # Bearer token; only static panel resource routes are exempt. Also
+      # readable from WB_MANAGEMENT_KEY env var.
       management_key: ""
 ```
 

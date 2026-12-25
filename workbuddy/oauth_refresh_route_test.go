@@ -148,3 +148,45 @@ func TestUnusedAuthLoginResponseShapesStayWired(t *testing.T) {
 	}
 	_ = io.Discard
 }
+
+func TestRefreshUsesConfiguredDesktopVersionAndCLIWithGlobalDomainDesktopUA(t *testing.T) {
+	// 1. Custom oauth_client_version overrides the refresh UA for desktop-profile refreshes.
+	old := featureRuntime.Load()
+	cfg, err := parseFeatureRuntime([]byte("oauth_client_mode: workbuddy\noauth_client_version: \"5.13.2.46730741\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	featureRuntime.Store(cfg)
+	t.Cleanup(func() { featureRuntime.Store(old) })
+	requests := installRefreshRecorder(t)
+	sa := &storedAuth{Auth: storedTokens{RefreshToken: "rt-custom", Domain: "www.codebuddy.cn"}, Account: storedAccount{UID: "u-ver"}}
+	if _, _, _, err := refreshCall(sa); err != nil {
+		t.Fatal(err)
+	}
+	if len(*requests) != 1 {
+		t.Fatalf("requests = %d, want 1", len(*requests))
+	}
+	const wantCustomUA = "WorkBuddy/5.13.2.46730741 WorkBuddy/5.13.2.46730741 CLI/2.115.0"
+	if got := (*requests)[0].Header.Get("User-Agent"); got != wantCustomUA {
+		t.Fatalf("custom version refresh UA = %q, want %q", got, wantCustomUA)
+	}
+
+	// 2. CLI login channel + Global domain account: refresh resolves to the international
+	//    desktop profile (same profile that domain uses for refresh), so UA is desktop UA.
+	withOAuthClientMode(t, oauthClientModeCLI)
+	globalRequests := installRefreshRecorder(t)
+	globalSA := &storedAuth{Auth: storedTokens{RefreshToken: "rt-g", Domain: "www.workbuddy.ai"}, Account: storedAccount{UID: "u-g"}}
+	if _, _, _, err := refreshCall(globalSA); err != nil {
+		t.Fatal(err)
+	}
+	if len(*globalRequests) != 1 {
+		t.Fatalf("global requests = %d, want 1", len(*globalRequests))
+	}
+	wantAIUA := desktopUserAgent(defaultDesktopVersionAI)
+	if got := (*globalRequests)[0].Header.Get("User-Agent"); got != wantAIUA || got == clientUA {
+		t.Fatalf("CLI channel + Global domain refresh UA = %q, want desktop %q", got, wantAIUA)
+	}
+	if (*globalRequests)[0].URL.Host != "www.workbuddy.ai" {
+		t.Fatalf("global refresh host = %s, want www.workbuddy.ai", (*globalRequests)[0].URL.Host)
+	}
+}

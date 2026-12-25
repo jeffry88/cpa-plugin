@@ -13,7 +13,7 @@ import (
 
 const (
 	zeroWidthSpace              = "\u200b"
-	OAuthClientVersionConfigKey = "oauth_client_version"
+	oauthClientVersionConfigKey = "oauth_client_version"
 	oauthClientModeCLI          = "cli"
 	oauthClientModeWorkBuddy    = "workbuddy"
 	// oauthClientModeWorkBuddyAI is the international (WorkBuddy AI) channel:
@@ -108,7 +108,7 @@ func parseFeatureRuntime(raw []byte) (*featureRuntimeConfig, error) {
 
 	clientVersion := strings.TrimSpace(doc.OAuthClientVersion)
 	if clientVersion != "" && !validDottedNumericVersion(clientVersion) {
-		return nil, errors.New("oauth_client_version must be a dotted numeric version like 5.13.2")
+		return nil, errors.New(oauthClientVersionConfigKey + " must be a dotted numeric version like 5.13.2")
 	}
 	terms, source, err := normalizedDesensitizeTerms(doc.DesensitizeTerms)
 	if err != nil {

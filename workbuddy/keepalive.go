@@ -88,17 +88,15 @@ func refreshCall(sa *storedAuth) (json.RawMessage, []byte, int, error) {
 // workbuddy-ai collapses to workbuddy because only the realm differs — and
 // fall back to the CLI profile when that is what the config asks for.
 func oauthProfileForAuth(sa *storedAuth) oauthRequestProfile {
+	settings := currentOAuthClientSettings()
 	if sa != nil && isGlobalDomain(sa.Auth.Domain) {
-		return oauthProfileForMode(oauthClientModeWorkBuddyAI)
+		settings.mode = oauthClientModeWorkBuddyAI
+	} else {
+		if settings.mode == oauthClientModeWorkBuddyAI {
+			settings.mode = oauthClientModeWorkBuddy
+		}
 	}
-	mode := oauthClientModeCLI
-	if features := currentFeatureRuntime(); features != nil {
-		mode = features.oauthClientMode
-	}
-	if mode == oauthClientModeWorkBuddyAI {
-		mode = oauthClientModeWorkBuddy
-	}
-	return oauthProfileForMode(mode)
+	return oauthProfileForSettings(settings)
 }
 
 func refreshCallWithCallback(sa *storedAuth, callbackID string) (json.RawMessage, []byte, int, error) {
