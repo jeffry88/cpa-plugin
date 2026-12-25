@@ -69,12 +69,42 @@ func pruneLifecycleState() {
 	})
 }
 
+var (
+	lifecycleHostAuthGetPhysical = hostAuthGetPhysical
+	lifecyclePersistMigrate      = hostAuthPersistMigrate
+)
+
+// parseFreshStored re-parses the credential from the freshly re-read physical
+// file so lifecycle rewrites cannot overwrite tokens that a concurrent
+// keepalive refresh persisted after the caller's earlier read. Returns an
+// error when phys is missing, empty, or unparseable — callers must abort
+// instead of falling back to a stale caller snapshot.
+func parseFreshStored(phys *hostAuthPhysical) (*storedAuth, error) {
+	if phys == nil || len(phys.JSON) == 0 {
+		return nil, fmt.Errorf("fresh physical auth unavailable or empty")
+	}
+	fresh, err := parseStored(phys.JSON)
+	if err != nil {
+		return nil, fmt.Errorf("parse fresh physical auth: %w", err)
+	}
+	return fresh, nil
+}
+
 // disableAuth writes disabled:true for a CN (or fallback) account.
 func disableAuth(authIndex, authID string, sa *storedAuth, cr *creditsSummary, reason string) error {
 	mu := checkinLockFor(authIndex)
 	mu.Lock()
 	defer mu.Unlock()
 
+	// Prefer live physical file to preserve any extra fields if present.
+	phys, err := lifecycleHostAuthGetPhysical(authIndex)
+	if err != nil {
+		return err
+	}
+	sa, err = parseFreshStored(phys)
+	if err != nil {
+		return err
+	}
 	note := displayNote(sa, cr, true)
 	if reason != "" {
 		// A fault reason is the whole story: the credit wording next to it is
@@ -84,14 +114,6 @@ func disableAuth(authIndex, authID string, sa *storedAuth, cr *creditsSummary, r
 	}
 	if lifecycleStateUnchanged(authID, true, note) {
 		return nil
-	}
-	// Prefer live physical file to preserve any extra fields if present.
-	phys, err := hostAuthGetPhysical(authIndex)
-	if err == nil && parseDisabledFromAuthJSON(phys.JSON) {
-		// already disabled; still refresh note if needed
-		if lifecycleStateUnchanged(authID, true, note) {
-			return nil
-		}
 	}
 	name := authFileNameFor(sa)
 	path := ""
@@ -103,7 +125,7 @@ func disableAuth(authIndex, authID string, sa *storedAuth, cr *creditsSummary, r
 	if err != nil {
 		return err
 	}
-	if err := hostAuthPersistMigrate(name, path, legacyPath, raw); err != nil {
+	if err := lifecyclePersistMigrate(name, path, legacyPath, raw); err != nil {
 		return err
 	}
 	rememberLifecycleState(authID, true, note)
@@ -120,22 +142,24 @@ func reenableAuth(authIndex, authID string, sa *storedAuth, cr *creditsSummary) 
 	if !shouldReenableCN(true, cr) {
 		return nil
 	}
+	phys, err := lifecycleHostAuthGetPhysical(authIndex)
+	if err != nil {
+		return err
+	}
+	sa, err = parseFreshStored(phys)
+	if err != nil {
+		return err
+	}
 	note := displayNote(sa, cr, false)
 	if lifecycleStateUnchanged(authID, false, note) {
 		return nil
 	}
-	phys, err := hostAuthGetPhysical(authIndex)
-	name := authFileNameFor(sa)
-	path := ""
-	legacyPath := ""
-	if err == nil {
-		name, path, legacyPath = resolveAuthFileTarget(sa, phys)
-	}
+	name, path, legacyPath := resolveAuthFileTarget(sa, phys)
 	raw, err := buildAuthFileJSON(physJSON(phys), sa, false, note, nil)
 	if err != nil {
 		return err
 	}
-	if err := hostAuthPersistMigrate(name, path, legacyPath, raw); err != nil {
+	if err := lifecyclePersistMigrate(name, path, legacyPath, raw); err != nil {
 		return err
 	}
 	rememberLifecycleState(authID, false, note)
@@ -149,7 +173,11 @@ func deleteAuth(authIndex, authID string, sa *storedAuth) error {
 	mu.Lock()
 	defer mu.Unlock()
 
-	phys, err := hostAuthGetPhysical(authIndex)
+	phys, err := lifecycleHostAuthGetPhysical(authIndex)
+	if err != nil {
+		return err
+	}
+	sa, err = parseFreshStored(phys)
 	if err != nil {
 		return err
 	}
@@ -180,7 +208,7 @@ func deleteAuth(authIndex, authID string, sa *storedAuth) error {
 		if phys.Name != "" && !isLegacyWorkbuddyAuthName(phys.Name) {
 			name = phys.Name
 		}
-		if err := hostAuthPersistMigrate(name, "", "", raw); err != nil {
+		if err := lifecyclePersistMigrate(name, "", "", raw); err != nil {
 			return err
 		}
 		rememberLifecycleState(authID, true, note)
@@ -241,19 +269,21 @@ func syncAuthNote(authIndex, authID string, sa *storedAuth, cr *creditsSummary, 
 	mu := checkinLockFor(authIndex)
 	mu.Lock()
 	defer mu.Unlock()
-	phys, err := hostAuthGetPhysical(authIndex)
-	name := authFileNameFor(sa)
-	path := ""
-	legacyPath := ""
-	if err == nil {
-		name, path, legacyPath = resolveAuthFileTarget(sa, phys)
-		// re-read disabled from disk as source of truth
-		disabled = parseDisabledFromAuthJSON(phys.JSON)
-		note = displayNote(sa, cr, disabled)
-		if existing := parseNoteFromAuthJSON(phys.JSON); reenableBlockedByNote(existing) {
-			// The stored note is a fault note; keep it as-is.
-			note = existing
-		}
+	phys, err := lifecycleHostAuthGetPhysical(authIndex)
+	if err != nil {
+		return err
+	}
+	sa, err = parseFreshStored(phys)
+	if err != nil {
+		return err
+	}
+	name, path, legacyPath := resolveAuthFileTarget(sa, phys)
+	// re-read disabled from disk as source of truth
+	disabled = parseDisabledFromAuthJSON(phys.JSON)
+	note = displayNote(sa, cr, disabled)
+	if existing := parseNoteFromAuthJSON(physJSON(phys)); reenableBlockedByNote(existing) {
+		// The stored note is a fault note; keep it as-is.
+		note = existing
 	}
 	if lifecycleStateUnchanged(authID, disabled, note) {
 		return nil
@@ -262,7 +292,7 @@ func syncAuthNote(authIndex, authID string, sa *storedAuth, cr *creditsSummary, 
 	if err != nil {
 		return err
 	}
-	if err := hostAuthPersistMigrate(name, path, legacyPath, raw); err != nil {
+	if err := lifecyclePersistMigrate(name, path, legacyPath, raw); err != nil {
 		return err
 	}
 	rememberLifecycleState(authID, disabled, note)

@@ -71,3 +71,37 @@ func TestCheckinAccountLabelDistinguishesSameNickname(t *testing.T) {
 		t.Fatalf("labels lost the nickname: %q %q", l1, l2)
 	}
 }
+
+func TestCheckinAccountLabelDoesNotLeakFilenameUID(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		f     pluginapi.HostAuthFileEntry
+		auth  *storedAuth
+		stems []string
+	}{
+		{"name only", pluginapi.HostAuthFileEntry{Name: "workbuddy-123456789012.json"}, nil, []string{"123456789012"}},
+		{"label is filename", pluginapi.HostAuthFileEntry{Label: "workbuddy-123456789012.json"}, nil, []string{"123456789012"}},
+		{"label conflict suffix filename", pluginapi.HostAuthFileEntry{Label: "workbuddy-123456789012-2.json"}, nil, []string{"123456789012", "123456789012-2"}},
+		{"name conflict suffix filename", pluginapi.HostAuthFileEntry{Name: "workbuddy-123456789012-2.json"}, nil, []string{"123456789012", "123456789012-2"}},
+		{"name underscore hyphen stem", pluginapi.HostAuthFileEntry{Name: "workbuddy-ab_cd12.json"}, nil, []string{"ab_cd12"}},
+		{"uppercase label filename", pluginapi.HostAuthFileEntry{Label: "WORKBUDDY-123456789012-2.JSON"}, nil, []string{"123456789012", "123456789012-2"}},
+		{"label short underscore conflict suffix", pluginapi.HostAuthFileEntry{Label: "workbuddy-ab_cd12-2.json"}, nil, []string{"ab_cd12", "ab_cd12-2"}},
+		{"name stem plus matching short ID", pluginapi.HostAuthFileEntry{Name: "workbuddy-ab_cd12.json", ID: "ab_cd12"}, nil, []string{"ab_cd12"}},
+		{"uppercase short underscore label", pluginapi.HostAuthFileEntry{Label: "WORKBUDDY-AB_CD12-2.JSON"}, nil, []string{"ab_cd12", "AB_CD12", "ab_cd12-2", "AB_CD12-2"}},
+		{"nickname is credential filename", pluginapi.HostAuthFileEntry{}, &storedAuth{Account: storedAccount{Nickname: "workbuddy-ab_cd12.json", UID: "01a1111111111111111111111111aaaa"}}, []string{"ab_cd12"}},
+	} {
+		got := checkinAccountLabel(tc.f, tc.auth)
+		for _, s := range tc.stems {
+			if strings.Contains(got, s) {
+				t.Fatalf("%s: label %q leaked %q", tc.name, got, s)
+			}
+		}
+		lower := strings.ToLower(got)
+		if strings.Contains(lower, ".json") || strings.Contains(lower, "workbuddy-") {
+			t.Fatalf("%s: label %q leaked filename wrapper", tc.name, got)
+		}
+		if got == "" {
+			t.Fatalf("%s: label must still be non-empty and traceable", tc.name)
+		}
+	}
+}

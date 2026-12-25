@@ -5,11 +5,13 @@
 // rejected with 12153 "Offline user session not found" and every billing /
 // chat call for the account returns a 401 HTML page (surfacing in the panel
 // as "parse failed: invalid character '<'"). Refreshing the access token
-// daily keeps the offline session alive, the same way a real client would.
+// frequently keeps the offline session alive, the same way a real client would.
 //
 // Design:
-//   - Runs on the existing schedulerLoop at 22:00 local (keepaliveHours is
-//     separate from checkinHours so the two cadences can evolve independently).
+//   - Runs on the existing schedulerLoop every 4 hours (02/06/10/14/18/22 local,
+//     keepaliveHours is separate from checkinHours so the two cadences can
+//     evolve independently), plus a startup catch-up when the current window
+//     was missed.
 //   - Iterates all WorkBuddy auths via host.auth.list/get, calls
 //     {realm-base}/v2/plugin/auth/token/refresh with X-Refresh-Token via
 //     the host HTTP bridge (host.http.do).
@@ -30,15 +32,21 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
-// keepaliveHours is the daily refresh schedule (local time). Kept separate
-// from checkinHours so the two cadences can evolve independently.
-var keepaliveHours = []int{22}
+// keepaliveHours is the scheduled refresh cadence (local time, every 4 hours).
+// Kept separate from checkinHours so the two cadences can evolve independently.
+var keepaliveHours = []int{2, 6, 10, 14, 18, 22}
 
-// keepaliveAuto gates the daily refresh. Default true; configurable via
+// keepaliveAuto gates scheduled refresh. Default true; configurable via
 // plugin config key "token_keepalive" (config_yaml line "token_keepalive: false").
 var (
 	keepaliveAuto   = true
 	keepaliveAutoMu sync.RWMutex
+
+	// lastAutoKeepaliveSlot is the local hour window ("2006-01-02-15") of the
+	// last auto keepalive run. Separate from lastKeepaliveMu (summary cache)
+	// and lastCheckinMu (check-in state) so the three never contend.
+	lastAutoKeepaliveSlot string
+	lastKeepaliveSlotMu   sync.Mutex
 )
 
 func keepaliveEnabled() bool {
@@ -228,7 +236,7 @@ func markSessionDead(authIndex, _ string, sa *storedAuth) error {
 	return hostAuthSaveJSON(name, raw)
 }
 
-// keepaliveSummary is one row of the daily run, surfaced via the
+// keepaliveSummary is one row of a keepalive run, surfaced via the
 // management route for observability.
 type keepaliveSummary struct {
 	When    time.Time      `json:"when"`
@@ -239,7 +247,7 @@ type keepaliveRow struct {
 	AuthIndex string `json:"auth_index"`
 	Nickname  string `json:"nickname,omitempty"`
 	Region    string `json:"region"`
-	Status    string `json:"status"` // refreshed | skipped | failed | session-dead | error
+	Status    string `json:"status"` // refreshed | skipped | failed | refresh-rejected | session-dead | error
 	Detail    string `json:"detail,omitempty"`
 }
 
@@ -260,21 +268,150 @@ func getLastKeepalive() *keepaliveSummary {
 	return lastKeepalive
 }
 
-// runTokenKeepalive refreshes every WorkBuddy auth once. Returns the summary.
-func runTokenKeepalive() *keepaliveSummary {
-	return runTokenKeepaliveWithCallback("")
+// keepaliveRunMu serializes auto and manual keepalive runs with each other so
+// catch-up and the timer tick cannot overlap. Per-account work stays serialized
+// against single-account manual runs via refreshOneAuthWithCallback's lock.
+var keepaliveRunMu sync.Mutex
+
+// Seams for tests: stub host reads, per-account refresh, and log sink.
+var (
+	keepaliveRefreshOne   = refreshOneAuthWithCallback
+	keepaliveLogSink      = hostLogf
+	keepaliveHostAuthList = hostAuthList
+	keepaliveHostAuthGet  = hostAuthGet
+)
+
+func keepaliveSlotKey(t time.Time) string {
+	return t.Local().Format("2006-01-02-15")
 }
 
-func runTokenKeepaliveWithCallback(callbackID string) *keepaliveSummary {
-	sum := &keepaliveSummary{When: time.Now()}
-	if !keepaliveEnabled() {
-		return sum
+func afterFirstKeepaliveHour(now time.Time) bool {
+	if len(keepaliveHours) == 0 {
+		return false
 	}
-	files, err := hostAuthList()
+	first := keepaliveHours[0]
+	for _, h := range keepaliveHours[1:] {
+		if h < first {
+			first = h
+		}
+	}
+	return now.Hour() >= first
+}
+
+// shouldCatchUpKeepalive decides whether startup catch-up should run now:
+// enabled, past today's earliest keepalive slot, and current hour window not
+// already handled by a previous auto keepalive run.
+func shouldCatchUpKeepalive(now time.Time, enabled bool, lastSlot string) bool {
+	if !enabled || !afterFirstKeepaliveHour(now) {
+		return false
+	}
+	return lastSlot != keepaliveSlotKey(now)
+}
+
+// runAutoTokenKeepalive runs one auto keepalive for the given slot's hour
+// window. The slot check-and-mark happens inside keepaliveRunMu so concurrent
+// scheduler ticks and catch-up cannot both run the same window. Returns nil,
+// false when the run was skipped (disabled or slot already handled). When listing
+// accounts fails before any account refresh starts, the slot reservation is
+// rolled back and started is false so callers do not report a completed run.
+func runAutoTokenKeepalive(slotTime time.Time) (*keepaliveSummary, bool) {
+	keepaliveRunMu.Lock()
+	defer keepaliveRunMu.Unlock()
+	if !keepaliveEnabled() {
+		return nil, false
+	}
+	key := keepaliveSlotKey(slotTime)
+	lastKeepaliveSlotMu.Lock()
+	if lastAutoKeepaliveSlot == key {
+		lastKeepaliveSlotMu.Unlock()
+		return nil, false
+	}
+	prev := lastAutoKeepaliveSlot
+	lastAutoKeepaliveSlot = key
+	lastKeepaliveSlotMu.Unlock()
+
+	sum, started := runTokenKeepaliveLocked("auto", "")
+	if !started {
+		lastKeepaliveSlotMu.Lock()
+		lastAutoKeepaliveSlot = prev
+		lastKeepaliveSlotMu.Unlock()
+	}
+	return sum, started
+}
+
+// runManualTokenKeepalive runs an all-account manual refresh: it ignores the
+// token_keepalive toggle and never marks lastAutoKeepaliveSlot.
+func runManualTokenKeepalive(callbackID string) *keepaliveSummary {
+	keepaliveRunMu.Lock()
+	defer keepaliveRunMu.Unlock()
+	sum, _ := runTokenKeepaliveLocked("manual", callbackID)
+	return sum
+}
+
+// catchUpKeepalive runs one refresh shortly after startup when the current
+// hour window was missed because the process was down at its scheduled slot.
+// Slot ownership is decided atomically by runAutoTokenKeepalive, so a timer
+// tick and catch-up for the same hour run at most once in either order.
+func catchUpKeepalive() {
+	// Let configure finish publishing config and the host finish loading auths.
+	time.Sleep(10 * time.Second)
+	now := time.Now()
+	lastKeepaliveSlotMu.Lock()
+	lastSlot := lastAutoKeepaliveSlot
+	lastKeepaliveSlotMu.Unlock()
+	if !shouldCatchUpKeepalive(now, keepaliveEnabled(), lastSlot) {
+		return
+	}
+	if sum, started := runAutoTokenKeepalive(now); started && sum != nil {
+		hostLogf("info", fmt.Sprintf("keepalive catch-up: current %02d:00 window was not run yet, ran catch-up (%d account(s))", now.Hour(), len(sum.Results)))
+	}
+}
+
+// nextKeepaliveTime returns the next future keepalive slot (strictly after now).
+// Cross-day candidates use calendar-day construction to stay DST-safe. Returns
+// zero time when keepaliveHours is empty.
+func nextKeepaliveTime(now time.Time) time.Time {
+	if len(keepaliveHours) == 0 {
+		return time.Time{}
+	}
+	loc := now.Location()
+	y, m, d := now.Date()
+	var earliest time.Time
+	for _, h := range keepaliveHours {
+		t := time.Date(y, m, d, h, 0, 0, 0, loc)
+		if !t.After(now) {
+			t = time.Date(y, m, d+1, h, 0, 0, 0, loc)
+		}
+		if earliest.IsZero() || t.Before(earliest) {
+			earliest = t
+		}
+	}
+	return earliest
+}
+
+func nextKeepaliveRunAt(now time.Time, enabled bool) string {
+	if !enabled || len(keepaliveHours) == 0 {
+		return ""
+	}
+	next := nextKeepaliveTime(now)
+	if next.IsZero() {
+		return ""
+	}
+	return next.Format("2006-01-02 15:04")
+}
+
+// runTokenKeepaliveLocked executes the common keepalive body and reports whether
+// account refreshing started (false only when hostAuthList failed). Caller must
+// hold keepaliveRunMu and must have decided whether to mark lastAutoKeepaliveSlot.
+func runTokenKeepaliveLocked(source, callbackID string) (*keepaliveSummary, bool) {
+	sum := &keepaliveSummary{When: time.Now()}
+	files, err := keepaliveHostAuthList()
 	if err != nil {
-		sum.Results = append(sum.Results, keepaliveRow{Status: "error", Detail: err.Error()})
+		detail := truncateRedacted(err.Error(), 200)
+		sum.Results = append(sum.Results, keepaliveRow{Status: "error", Detail: detail})
+		keepaliveLogSink("warn", fmt.Sprintf("keepalive list accounts failed: %s", detail))
 		recordKeepalive(sum)
-		return sum
+		return sum, false
 	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -287,30 +424,58 @@ func runTokenKeepaliveWithCallback(callbackID string) *keepaliveSummary {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			row := keepaliveRow{AuthIndex: f.AuthIndex}
+			who := checkinAccountLabel(f, nil)
 			// Cheap pre-read for nickname/region; refreshOneAuthWithCallback re-reads anyway
 			// but the row should be populated even when refresh errors early.
-			if sa, err := hostAuthGet(f.AuthIndex); err == nil {
+			if sa, err := keepaliveHostAuthGet(f.AuthIndex); err == nil {
 				row.Nickname = displayNameFor(sa)
 				row.Region = accountRegion(sa)
+				who = checkinAccountLabel(f, sa)
 			}
-			status, err := refreshOneAuthWithCallback(f.AuthIndex, f.ID, callbackID)
+			status, err := keepaliveRefreshOne(f.AuthIndex, f.ID, callbackID)
 			row.Status = status
 			if err != nil {
 				row.Detail = truncateRedacted(err.Error(), 200)
 			}
+			logKeepaliveRow(source, who, row)
 			mu.Lock()
 			sum.Results = append(sum.Results, row)
 			mu.Unlock()
 		}()
 	}
 	wg.Wait()
+	keepaliveLogSink("info", keepaliveSummaryLogLine(sum.Results))
 	recordKeepalive(sum)
-	return sum
+	return sum, true
+}
+
+func logKeepaliveRow(source, who string, row keepaliveRow) {
+	level := "info"
+	if row.Status != "refreshed" && row.Status != "skipped" {
+		level = "warn"
+	}
+	msg := fmt.Sprintf("keepalive %s %s: status=%s", source, who, row.Status)
+	if row.Detail != "" {
+		msg += " " + truncateRedacted(row.Detail, 200)
+	}
+	keepaliveLogSink(level, msg)
+}
+
+func keepaliveSummaryLogLine(rows []keepaliveRow) string {
+	counts := map[string]int{}
+	for _, r := range rows {
+		counts[r.Status]++
+	}
+	return fmt.Sprintf("keepalive summary: total=%d refreshed=%d failed=%d skipped=%d refresh-rejected=%d session-dead=%d error=%d",
+		len(rows), counts["refreshed"], counts["failed"], counts["skipped"],
+		counts["refresh-rejected"], counts["session-dead"], counts["error"])
 }
 
 // handleKeepaliveNowWithCallback triggers a manual refresh (all accounts, or
 // one when the body carries auth_index). Manual runs ignore the token_keepalive
-// toggle — the toggle gates only the 22:00 auto-run.
+// toggle. Single-account manual runs also never mark lastAutoKeepaliveSlot;
+// all-account manual runs go through runManualTokenKeepalive, which likewise
+// neither checks the toggle nor consumes the auto slot.
 func handleKeepaliveNowWithCallback(req pluginapi.ManagementRequest, callbackID string) map[string]any {
 	var body struct {
 		AuthIndex string `json:"auth_index"`
@@ -318,26 +483,33 @@ func handleKeepaliveNowWithCallback(req pluginapi.ManagementRequest, callbackID 
 	_ = json.Unmarshal(req.Body, &body)
 	authIndex := strings.TrimSpace(body.AuthIndex)
 	if authIndex == "" {
-		sum := runTokenKeepaliveWithCallback(callbackID)
+		sum := runManualTokenKeepalive(callbackID)
 		return map[string]any{"when": sum.When, "results": sum.Results}
 	}
-	sa, err := hostAuthGet(authIndex)
+	sa, err := keepaliveHostAuthGet(authIndex)
 	if err != nil {
-		return map[string]any{"error": err.Error()}
+		detail := truncateRedacted(err.Error(), 200)
+		logKeepaliveRow("manual", shortUID(authIndex), keepaliveRow{AuthIndex: authIndex, Status: "error", Detail: detail})
+		return map[string]any{"error": detail}
 	}
 	row := keepaliveRow{AuthIndex: authIndex, Nickname: displayNameFor(sa), Region: accountRegion(sa)}
 	row.Status, err = refreshOneAuthWithCallback(authIndex, "", callbackID)
 	if err != nil {
 		row.Detail = truncateRedacted(err.Error(), 200)
 	}
+	logKeepaliveRow("manual", checkinAccountLabel(pluginapi.HostAuthFileEntry{}, sa), row)
 	return map[string]any{"when": time.Now(), "results": []keepaliveRow{row}}
 }
 
 // handleKeepaliveStatus returns the last scheduled-run summary plus config.
+// next_run uses the local "2006-01-02 15:04" format and is empty when disabled
+// or when the schedule list is empty.
 func handleKeepaliveStatus() map[string]any {
+	enabled := keepaliveEnabled()
 	return map[string]any{
-		"enabled":  keepaliveEnabled(),
+		"enabled":  enabled,
 		"schedule": keepaliveHours,
 		"last_run": getLastKeepalive(),
+		"next_run": nextKeepaliveRunAt(time.Now(), enabled),
 	}
 }

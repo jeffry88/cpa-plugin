@@ -362,7 +362,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "0.13.2"
+var version = "0.13.3"
 
 func wbRegistration() registration {
 	return registration{
@@ -371,12 +371,12 @@ func wbRegistration() registration {
 			Name:             displayName,
 			Version:          version,
 			Author:           "Hex",
-			GitHubRepository: "https://github.com/hex-ci/cpa-plugin",
+			GitHubRepository: "https://github.com/jeffry88/cpa-plugin",
 			Logo:             pluginLogoURL,
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "checkin_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable daily auto check-in at 09:00 and 21:00 local time for CN accounts (default true)."},
 				{Name: "lifecycle_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Auto disable CN / delete Global when credits exhausted; re-enable CN after check-in restores credits (default true)."},
-				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable daily access-token refresh at 22:00 local time to prevent Keycloak offline-session expiry (default true)."},
+				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable scheduled access-token refresh every 4 hours (02/06/10/14/18/22 local time) to prevent Keycloak offline-session expiry; also runs a catch-up at startup if today's window was missed (default true)."},
 				{Name: "activity_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable the daily growth activity report at 10:00 local time (default false). Reports conversation events for CN personal accounts so the streak advances and the first_buddy adoption gate is met; enterprise and Global accounts are skipped."},
 				{Name: "activity_report_count", Type: pluginapi.ConfigFieldTypeInteger, Description: "Conversation events reported per account per run (default 5, clamped to 1-50). The adoption gate needs five conversations."},
 				{Name: "travel_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable the cat-travel loop at 09:00 and 21:00 local time (default false). Adopts, departs and claims trips for CN personal accounts; claimed trips pay credits. Enterprise and Global accounts are skipped."},

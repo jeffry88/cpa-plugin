@@ -41,6 +41,7 @@ func ensureScheduler() {
 		nextCheckinTime(time.Now()).Format("2006-01-02 15:04")))
 	go schedulerLoop(schedulerStop)
 	go catchUpCheckin()
+	go catchUpKeepalive()
 }
 
 // catchUpCheckin runs today's check-in when the process started after the reset
@@ -118,7 +119,8 @@ func nextCheckinTime(now time.Time) time.Time {
 	var earliest time.Time
 	// Consider both checkin and keepalive schedules so the timer wakes up for
 	// whichever fires first (e.g. 21:00 checkin vs 22:00 keepalive → 21:00 wins,
-	// then 22:00 keepalive fires on the next tick).
+	// then 22:00 keepalive fires on the next tick). keepaliveHours includes
+	// 2/6/10/14/18/22, all picked up by the min loop below.
 	hours := append([]int{}, checkinHours...)
 	hours = append(hours, activityHours...)
 	hours = append(hours, travelHours...)
@@ -145,7 +147,8 @@ func schedulerLoop(stop chan struct{}) {
 			timer.Stop()
 			return
 		case <-timer.C:
-			runCheckin, runActivity, runTravel, runGrowthTasks, runKeepalive := scheduledActionsFor(time.Now())
+			tickTime := time.Now()
+			runCheckin, runActivity, runTravel, runGrowthTasks, runKeepalive := scheduledActionsFor(tickTime)
 			if runCheckin {
 				runAutoCheckin()
 			}
@@ -158,8 +161,10 @@ func schedulerLoop(stop chan struct{}) {
 			if runGrowthTasks {
 				runAutoGrowthTasks()
 			}
+			// Pass the timer's tickTime (not the post-checkin clock) so the
+			// keepalive slot key matches the hour that triggered this tick.
 			if runKeepalive {
-				runTokenKeepalive()
+				runAutoTokenKeepalive(tickTime)
 			}
 		}
 	}
@@ -321,33 +326,143 @@ func processAutoCheckinAccount(f pluginapi.HostAuthFileEntry, doCheckin bool) {
 	}
 }
 
-// checkinAccountLabel renders a log-safe account identifier: nickname plus the
-// short UID, so two accounts sharing a nickname stay distinguishable.
+// safeLogAccountName sanitizes a nickname or filename fragment for log lines:
+// strips workbuddy-/.json wrappers, and masks emails, overlong strings or
+// consecutive-space/newline values to their first 2 runes + "***" (<= 8 runes).
+func safeLogAccountName(s string) string {
+	s = strings.TrimSpace(s)
+	fileForm := isAuthFileName(s)
+	s = strings.TrimSuffix(s, ".json")
+	s = strings.TrimPrefix(s, "workbuddy-")
+	s = strings.TrimSpace(s)
+	if fileForm || strings.Contains(s, "@") || len(s) > 24 || isHexUIDShape(s) || strings.Contains(s, "  ") || strings.ContainsAny(s, "\n\r") {
+		runes := []rune(s)
+		prefix := s
+		if len(runes) > 2 {
+			prefix = string(runes[:2])
+		}
+		if prefix == "" {
+			return "***"
+		}
+		return prefix + "***"
+	}
+	return s
+}
+
+// isHexUIDShape reports whether s looks like a bare hex UID (>=9 hex chars),
+// e.g. the 12-digit/alphanumeric stem of workbuddy-123456789012.json.
+func isHexUIDShape(s string) bool {
+	if len(s) < 9 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// isAuthFileName reports whether s (trimmed) is a workbuddy-<stem>.json credential filename.
+func isAuthFileName(s string) bool {
+	s = strings.TrimSpace(s)
+	return len(s) > len("workbuddy-")+len(".json") &&
+		strings.EqualFold(s[:len("workbuddy-")], "workbuddy-") &&
+		strings.EqualFold(s[len(s)-len(".json"):], ".json")
+}
+
+// authFileNameStem strips optional workbuddy- prefix and .json suffix (case-insensitive).
+func authFileNameStem(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= len("workbuddy-") && strings.EqualFold(s[:len("workbuddy-")], "workbuddy-") {
+		s = s[len("workbuddy-"):]
+	}
+	if len(s) >= len(".json") && strings.EqualFold(s[len(s)-len(".json"):], ".json") {
+		s = s[:len(s)-len(".json")]
+	}
+	return strings.TrimSpace(s)
+}
+
+// stripConflictSuffix removes a trailing numeric collision suffix like "-2" ("-2".."-50").
+func stripConflictSuffix(s string) string {
+	idx := strings.LastIndexByte(s, '-')
+	if idx < 0 || idx == len(s)-1 {
+		return s
+	}
+	for i := idx + 1; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return s
+		}
+	}
+	return s[:idx]
+}
+
+// shortLogID renders a log-safe short identifier: strips any -<n> conflict
+// suffix, then takes base[:8] when longer than 8 bytes, or first 2 runes + "***"
+// so short IDs/stems never appear verbatim.
+func shortLogID(s string) string {
+	base := stripConflictSuffix(strings.TrimSpace(s))
+	if base == "" {
+		return ""
+	}
+	if len(base) > 8 {
+		return base[:8]
+	}
+	runes := []rune(base)
+	if len(runes) > 2 {
+		return string(runes[:2]) + "***"
+	}
+	return "***"
+}
+
+// shortStemForLog truncates a filename-derived stem so the full stem never appears verbatim.
+func shortStemForLog(stem string) string {
+	return shortLogID(stem)
+}
+
+// checkinAccountLabel renders a log-safe account identifier: safe nickname plus
+// the short UID, so two accounts stay distinguishable without leaking full
+// UIDs, emails, or workbuddy-<uid>.json filenames.
 func checkinAccountLabel(f pluginapi.HostAuthFileEntry, sa *storedAuth) string {
 	name := ""
 	if sa != nil {
-		name = strings.TrimSpace(displayNameFor(sa))
+		name = safeLogAccountName(displayNameFor(sa))
 	}
 	if name == "" {
-		name = strings.TrimSpace(f.Label)
+		if isAuthFileName(f.Label) {
+			name = shortStemForLog(authFileNameStem(f.Label))
+		} else {
+			name = safeLogAccountName(f.Label)
+		}
 	}
 	if name == "" {
-		name = strings.TrimSpace(f.Name)
+		// Filename fallback: only keep the short UID, never the full filename
+		// stem (which may be a short numeric UID or non-hex UID).
+		if stem := authFileNameStem(f.Name); stem != "" {
+			name = shortStemForLog(stem)
+		}
 	}
 	uid := ""
 	if sa != nil {
 		uid = strings.TrimSpace(sa.Account.UID)
 	}
 	if uid == "" {
+		// f.ID is the host's credential ID (existing tests pass non-filename IDs);
+		// f.Name is only used after stripping workbuddy-/.json.
 		uid = strings.TrimSpace(f.ID)
+		if uid == "" {
+			uid = authFileNameStem(f.Name)
+		}
 	}
 	if uid == "" {
 		return name
 	}
-	if name == "" {
-		return shortUID(uid)
+	shortU := shortLogID(uid)
+	if name == "" || name == shortU {
+		return shortU
 	}
-	return fmt.Sprintf("%s/%s", name, shortUID(uid))
+	return fmt.Sprintf("%s/%s", name, shortU)
 }
 
 // handleManualCheckinWithCallback serves POST /checkin.

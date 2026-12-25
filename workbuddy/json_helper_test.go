@@ -75,11 +75,11 @@ func TestNextCheckinTime(t *testing.T) {
 	if got.Hour() != 9 {
 		t.Fatalf("want 9, got %v", got.Hour())
 	}
-	// 10:00 → next 21:00
+	// 10:00 → next 14:00 keepalive (10:00 keepalive already passed at 10:00).
 	noon := time.Date(2026, 7, 24, 10, 0, 0, 0, time.UTC)
 	got = nextCheckinTime(noon)
-	if got.Hour() != 21 {
-		t.Fatalf("want 21, got %v", got.Hour())
+	if got.Hour() != 14 {
+		t.Fatalf("want 14, got %v", got.Hour())
 	}
 	// 22:00 → next day 01:00, the growth task centre's night-owl slot.
 	late := time.Date(2026, 7, 24, 22, 0, 0, 0, time.UTC)

@@ -44,6 +44,7 @@ func TestScheduledActionsAtCheckinHour(t *testing.T) {
 	}
 }
 
+// 10:00 overlaps activity, growth-task and keepalive schedules.
 func TestScheduledActionsAtActivityHour(t *testing.T) {
 	runCheckin, runActivity, runTravel, runGrowthTasks, runKeepalive := scheduledActionsFor(time.Date(2026, 8, 18, 10, 0, 0, 0, time.Local))
 	if runCheckin {
@@ -58,8 +59,8 @@ func TestScheduledActionsAtActivityHour(t *testing.T) {
 	if !runGrowthTasks {
 		t.Fatal("10:00 should run the growth task centre")
 	}
-	if runKeepalive {
-		t.Fatal("10:00 should not run keepalive")
+	if !runKeepalive {
+		t.Fatal("10:00 should run keepalive (keepaliveHours includes 10)")
 	}
 }
 
