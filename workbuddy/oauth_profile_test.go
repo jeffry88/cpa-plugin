@@ -43,7 +43,7 @@ func TestWorkBuddyProfileBuildsDesktopStateRequest(t *testing.T) {
 		t.Fatalf("desktop state request = %s %s", req.Method, req.URL)
 	}
 	for key, want := range map[string]string{
-		"User-Agent":           "WorkBuddy/5.3.14 WorkBuddy/5.3.14 CLI/2.115.0",
+		"User-Agent":           desktopUserAgent(defaultDesktopVersionCN),
 		"Origin":               "https://www.workbuddy.cn",
 		"Referer":              "https://www.workbuddy.cn/",
 		"X-No-Authorization":   "true",
@@ -73,7 +73,7 @@ func TestWorkBuddyAIProfileBuildsInternationalStateRequest(t *testing.T) {
 		t.Fatalf("international state request = %s %s", req.Method, req.URL)
 	}
 	for key, want := range map[string]string{
-		"User-Agent":           "WorkBuddy/5.3.14 WorkBuddy/5.3.14 CLI/2.115.0",
+		"User-Agent":           desktopUserAgent(defaultDesktopVersionAI),
 		"Origin":               "https://www.workbuddy.ai",
 		"Referer":              "https://www.workbuddy.ai/",
 		"X-No-Authorization":   "true",
@@ -125,7 +125,7 @@ func TestAuthEndpointsFollowProfileGateway(t *testing.T) {
 }
 
 func TestDecorateDesktopAuthURLPreservesBrowserQuery(t *testing.T) {
-	got, err := decorateDesktopAuthURL("https://example.test/login?state=s", "0123456789abcdef0123456789abcdef")
+	got, err := decorateDesktopAuthURL("https://example.test/login?state=s", "0123456789abcdef0123456789abcdef", "5.13.2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestDecorateDesktopAuthURLPreservesBrowserQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Query().Get("state") != "s" || u.Query().Get("version") != "5.3.14" || u.Query().Get("loginSessionId") != "0123456789abcdef0123456789abcdef" {
+	if u.Query().Get("state") != "s" || u.Query().Get("version") != "5.13.2" || u.Query().Get("loginSessionId") != "0123456789abcdef0123456789abcdef" {
 		t.Fatalf("query = %v", u.Query())
 	}
 }
@@ -141,7 +141,7 @@ func TestDecorateDesktopAuthURLPreservesBrowserQuery(t *testing.T) {
 // TestDecorateDesktopAuthURLOmitsEmptySessionID covers the international
 // desktop, whose login page has no loginSessionId parameter.
 func TestDecorateDesktopAuthURLOmitsEmptySessionID(t *testing.T) {
-	got, err := decorateDesktopAuthURL("https://www.workbuddy.ai/login?state=s", "")
+	got, err := decorateDesktopAuthURL("https://www.workbuddy.ai/login?state=s", "", "5.13.4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestDecorateDesktopAuthURLOmitsEmptySessionID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Query().Get("state") != "s" || u.Query().Get("version") != "5.3.14" {
+	if u.Query().Get("state") != "s" || u.Query().Get("version") != "5.13.4" {
 		t.Fatalf("query = %v", u.Query())
 	}
 	if u.Query().Has("loginSessionId") {
@@ -206,7 +206,7 @@ func TestDesktopLoginKeepsStartProfileAndSessionAcrossReconfigure(t *testing.T) 
 		t.Fatal(err)
 	}
 	loginSessionID := browserURL.Query().Get("loginSessionId")
-	if browserURL.Query().Get("state") != "original" || browserURL.Query().Get("version") != "5.3.14" || !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(loginSessionID) {
+	if browserURL.Query().Get("state") != "original" || browserURL.Query().Get("version") != defaultDesktopVersionCN || !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(loginSessionID) {
 		t.Fatalf("desktop browser URL = %q", start.URL)
 	}
 	loginState, ok := loginStates.Load("desktop-login-snapshot")
@@ -232,7 +232,7 @@ func TestDesktopLoginKeepsStartProfileAndSessionAcrossReconfigure(t *testing.T) 
 		t.Fatalf("OAuth requests = %d, want 3", len(requests))
 	}
 	for _, req := range requests {
-		if got := req.Header.Get("User-Agent"); got != "WorkBuddy/5.3.14 WorkBuddy/5.3.14 CLI/2.115.0" {
+		if got := req.Header.Get("User-Agent"); got != desktopUserAgent(defaultDesktopVersionCN) {
 			t.Errorf("%s User-Agent = %q", req.URL.Path, got)
 		}
 		if got := req.Header.Get("Origin"); got != "https://www.workbuddy.cn" {
@@ -299,7 +299,7 @@ func TestRefreshCallUsesDesktopProfile(t *testing.T) {
 		t.Fatalf("refresh request = %s %s", got.Method, got.URL)
 	}
 	for key, want := range map[string]string{
-		"User-Agent":            "WorkBuddy/5.3.14 WorkBuddy/5.3.14 CLI/2.115.0",
+		"User-Agent":            desktopUserAgent(defaultDesktopVersionCN),
 		"Origin":                "https://www.workbuddy.cn",
 		"Referer":               "https://www.workbuddy.cn/",
 		"X-No-Authorization":    "true",
@@ -314,5 +314,76 @@ func TestRefreshCallUsesDesktopProfile(t *testing.T) {
 	}
 	if gotValue := got.Header.Get("X-No-Enterprise-Id"); gotValue != "" {
 		t.Errorf("refresh X-No-Enterprise-Id = %q with enterprise", gotValue)
+	}
+}
+
+func TestDesktopVersionOverrideAcrossProfilesAndLoginURL(t *testing.T) {
+	oldFeatures := featureRuntime.Load()
+	t.Cleanup(func() { featureRuntime.Store(oldFeatures) })
+
+	// Empty oauth_client_version falls back to per-channel defaults.
+	emptyCfg, err := parseFeatureRuntime([]byte("oauth_client_version: \"\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	featureRuntime.Store(emptyCfg)
+	if got := oauthProfileForMode(oauthClientModeWorkBuddy).userAgent; got != "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.115.0" {
+		t.Fatalf("workbuddy fallback UA = %q", got)
+	}
+	if got := oauthProfileForMode(oauthClientModeWorkBuddyAI).userAgent; got != "WorkBuddy/5.13.4 WorkBuddy/5.13.4 CLI/2.115.0" {
+		t.Fatalf("workbuddy-ai fallback UA = %q", got)
+	}
+
+	// Config override applies uniformly to both desktop modes, never to cli.
+	overrideCfg, err := parseFeatureRuntime([]byte("oauth_client_mode: workbuddy\noauth_client_version: \"5.13.2.46730741\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	featureRuntime.Store(overrideCfg)
+	const wantUA = "WorkBuddy/5.13.2.46730741 WorkBuddy/5.13.2.46730741 CLI/2.115.0"
+	for _, mode := range []string{oauthClientModeWorkBuddy, oauthClientModeWorkBuddyAI} {
+		p := oauthProfileForMode(mode)
+		if p.userAgent != wantUA || p.desktopVersion != "5.13.2.46730741" {
+			t.Fatalf("%s profile version/UA = %q / %q, want %q", mode, p.desktopVersion, p.userAgent, wantUA)
+		}
+		if got := desktopVersionForMode(mode); got != "5.13.2.46730741" {
+			t.Fatalf("desktopVersionForMode(%s) = %q", mode, got)
+		}
+	}
+	if got := oauthProfileForMode(oauthClientModeCLI).userAgent; got != clientUA {
+		t.Fatalf("cli UA must stay %q, got %q", clientUA, got)
+	}
+
+	// handleStartLogin must put the exact profile version into the browser URL.
+	oldProxy := currentProxyState()
+	proxyState.Store(&proxyRoutingState{mode: proxyModeInherit})
+	t.Cleanup(func() { proxyState.Store(oldProxy) })
+	oldClient := sharedHTTPClient()
+	sharedClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/v2/plugin/auth/state" {
+			return testHTTPResponse(req, `{"code":0,"data":{"state":"ver-override-state","authUrl":"https://www.workbuddy.cn/login?state=ver-override-state"}}`), nil
+		}
+		return nil, &url.Error{Op: "unexpected", URL: req.URL.String(), Err: io.EOF}
+	})}
+	t.Cleanup(func() { sharedClient = oldClient })
+	t.Cleanup(func() { loginStates.Delete("ver-override-state") })
+	raw, err := handleStartLogin(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	var start pluginapi.AuthLoginStartResponse
+	if err := json.Unmarshal(env.Result, &start); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(start.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Query().Get("version") != "5.13.2.46730741" {
+		t.Fatalf("browser URL version = %q, want 5.13.2.46730741 (url=%q)", u.Query().Get("version"), start.URL)
 	}
 }

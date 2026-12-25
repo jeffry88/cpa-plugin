@@ -92,11 +92,39 @@ func doJSONRequest(client *http.Client, req *http.Request) (json.RawMessage, int
 }
 
 type oauthRequestProfile struct {
-	mode      string
-	base      string
-	stateURL  string
-	userAgent string
-	origin    string
+	mode           string
+	base           string
+	stateURL       string
+	userAgent      string
+	origin         string
+	desktopVersion string
+}
+
+// Default WorkBuddy desktop versions, probed 2026-12 from:
+//
+//	GET https://www.workbuddy.cn/v2/update?platform=workbuddy-win32-x64-user  (5.13.2.46730741)
+//	GET https://www.workbuddy.ai/v2/update?platform=workbuddy-win32-x64-user  (5.13.4.47406245)
+const (
+	defaultDesktopVersionCN = "5.13.2"
+	defaultDesktopVersionAI = "5.13.4"
+	desktopCLISegment       = "CLI/2.115.0"
+)
+
+// desktopVersionForMode resolves the desktop version for a login channel:
+// oauth_client_version config overrides both desktop channels; empty uses the
+// per-channel built-in default.
+func desktopVersionForMode(mode string) string {
+	if features := currentFeatureRuntime(); features != nil && features.oauthClientVersion != "" {
+		return features.oauthClientVersion
+	}
+	if mode == oauthClientModeWorkBuddyAI {
+		return defaultDesktopVersionAI
+	}
+	return defaultDesktopVersionCN
+}
+
+func desktopUserAgent(version string) string {
+	return "WorkBuddy/" + version + " WorkBuddy/" + version + " " + desktopCLISegment
 }
 
 // oauthProfileForMode returns the login request profile for one client mode.
@@ -107,20 +135,24 @@ type oauthRequestProfile struct {
 func oauthProfileForMode(mode string) oauthRequestProfile {
 	switch mode {
 	case oauthClientModeWorkBuddy:
+		v := desktopVersionForMode(oauthClientModeWorkBuddy)
 		return oauthRequestProfile{
-			mode:      oauthClientModeWorkBuddy,
-			base:      upstreamBaseCN,
-			stateURL:  upstreamBaseCN + pluginAuthStatePath + "?platform=workbuddy",
-			userAgent: "WorkBuddy/5.3.14 WorkBuddy/5.3.14 CLI/2.115.0",
-			origin:    "https://www.workbuddy.cn",
+			mode:           oauthClientModeWorkBuddy,
+			base:           upstreamBaseCN,
+			stateURL:       upstreamBaseCN + pluginAuthStatePath + "?platform=workbuddy",
+			userAgent:      desktopUserAgent(v),
+			origin:         "https://www.workbuddy.cn",
+			desktopVersion: v,
 		}
 	case oauthClientModeWorkBuddyAI:
+		v := desktopVersionForMode(oauthClientModeWorkBuddyAI)
 		return oauthRequestProfile{
-			mode:      oauthClientModeWorkBuddyAI,
-			base:      upstreamBaseGlobal,
-			stateURL:  upstreamBaseGlobal + pluginAuthStatePath + "?platform=workbuddy-ai",
-			userAgent: "WorkBuddy/5.3.14 WorkBuddy/5.3.14 CLI/2.115.0",
-			origin:    originRefererGlobal,
+			mode:           oauthClientModeWorkBuddyAI,
+			base:           upstreamBaseGlobal,
+			stateURL:       upstreamBaseGlobal + pluginAuthStatePath + "?platform=workbuddy-ai",
+			userAgent:      desktopUserAgent(v),
+			origin:         originRefererGlobal,
+			desktopVersion: v,
 		}
 	}
 	return oauthRequestProfile{
@@ -226,13 +258,13 @@ func buildTokenRefreshRequest(profile oauthRequestProfile, sa *storedAuth) (*htt
 	return req, nil
 }
 
-func decorateDesktopAuthURL(rawURL, loginSessionID string) (string, error) {
+func decorateDesktopAuthURL(rawURL, loginSessionID, version string) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "", err
 	}
 	query := u.Query()
-	query.Set("version", "5.3.14")
+	query.Set("version", version)
 	// loginSessionId is the CN desktop's telemetry session id; the
 	// international login bundle has no such parameter, so it stays CN-only.
 	if loginSessionID != "" {
@@ -270,7 +302,7 @@ func handleStartLogin(_ []byte) ([]byte, error) {
 		loginSessionID = randomHex(16)
 	}
 	if isDesktopOAuthMode(profile.mode) {
-		st.AuthURL, err = decorateDesktopAuthURL(st.AuthURL, loginSessionID)
+		st.AuthURL, err = decorateDesktopAuthURL(st.AuthURL, loginSessionID, profile.desktopVersion)
 		if err != nil {
 			return nil, fmt.Errorf("auth state: invalid authUrl: %w", err)
 		}

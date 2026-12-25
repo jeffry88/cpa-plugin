@@ -129,6 +129,12 @@ plugins:
       #                  account to the Global gateway automatically.
       oauth_client_mode: "cli"
 
+      # WorkBuddy desktop version reported for OAuth login (default "" = built-in).
+      # When empty, uses per-channel defaults: workbuddy (CN) 5.13.2, workbuddy-ai 5.13.4.
+      # Desktop channels only (cli is unaffected). Dotted numeric (2-4 segments);
+      # invalid values fail closed.
+      oauth_client_version: ""
+
       # Daily check-in automation for CN accounts (default true).
       # Runs at 09:00 and 21:00 local time.
       checkin_auto: true

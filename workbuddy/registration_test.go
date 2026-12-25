@@ -28,8 +28,11 @@ func TestRegistrationConfigFieldsMatchImplementedConfig(t *testing.T) {
 			if strings.Contains(strings.ToLower(field.Description), "highest remaining") {
 				t.Fatal("scheduler_mode description advertises unimplemented highest-credit ranking")
 			}
-			if !strings.Contains(strings.ToLower(field.Description), "panel-selected") {
+			if !strings.Contains(field.Description, "面板选中") {
 				t.Fatal("scheduler_mode description must document panel-selected routing")
+			}
+			if !strings.Contains(field.Description, "lifecycle_auto=false") || !strings.Contains(field.Description, "耗尽") {
+				t.Fatal("scheduler_mode description must keep the off + lifecycle_auto=false warning")
 			}
 		}
 	}
@@ -39,7 +42,7 @@ func TestRegistrationConfigFieldsMatchImplementedConfig(t *testing.T) {
 	if proxyURLCount != 1 {
 		t.Fatalf("proxy-url config field count = %d", proxyURLCount)
 	}
-	for _, required := range []string{"http", "socks5", "socks5h", "inherit", "fail closed", "request-log"} {
+	for _, required := range []string{"http", "https", "socks5", "socks5h", "inherit", "fail closed", "request-log", "绕过"} {
 		if !strings.Contains(proxyDescription, required) {
 			t.Errorf("proxy-url description missing %q: %q", required, proxyDescription)
 		}
@@ -52,9 +55,10 @@ func TestRegistrationExposesForkFusionConfig(t *testing.T) {
 		got[field.Name] = field
 	}
 	for name, wantType := range map[string]pluginapi.ConfigFieldType{
-		"desensitize":        pluginapi.ConfigFieldTypeBoolean,
-		"desensitize_terms":  pluginapi.ConfigFieldTypeArray,
-		"enterprise_credits": pluginapi.ConfigFieldTypeBoolean,
+		"desensitize":          pluginapi.ConfigFieldTypeBoolean,
+		"desensitize_terms":    pluginapi.ConfigFieldTypeArray,
+		"enterprise_credits":   pluginapi.ConfigFieldTypeBoolean,
+		"oauth_client_version": pluginapi.ConfigFieldTypeString,
 	} {
 		field, ok := got[name]
 		if !ok {

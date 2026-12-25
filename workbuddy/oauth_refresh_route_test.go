@@ -40,7 +40,10 @@ func withOAuthClientMode(t *testing.T, mode string) {
 // gateway fails, so the refresh route must follow the account domain rather
 // than whatever login channel the user last started.
 func TestRefreshFollowsAccountDomainNotLoginChannel(t *testing.T) {
-	const desktopUA = "WorkBuddy/5.3.14 WorkBuddy/5.3.14 CLI/2.115.0"
+	const (
+		desktopUACN = "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.115.0"
+		desktopUAAI = "WorkBuddy/5.13.4 WorkBuddy/5.13.4 CLI/2.115.0"
+	)
 	cases := []struct {
 		name       string
 		mode       string
@@ -49,10 +52,10 @@ func TestRefreshFollowsAccountDomainNotLoginChannel(t *testing.T) {
 		wantUA     string
 		wantOrigin string
 	}{
-		{"global account under CN mode", oauthClientModeWorkBuddy, "www.workbuddy.ai", "www.workbuddy.ai", desktopUA, originRefererGlobal},
-		{"global account under intl mode", oauthClientModeWorkBuddyAI, "www.workbuddy.ai", "www.workbuddy.ai", desktopUA, originRefererGlobal},
-		{"CN account under CN mode", oauthClientModeWorkBuddy, "www.codebuddy.cn", "copilot.tencent.com", desktopUA, "https://www.workbuddy.cn"},
-		{"CN account under intl mode", oauthClientModeWorkBuddyAI, "www.codebuddy.cn", "copilot.tencent.com", desktopUA, "https://www.workbuddy.cn"},
+		{"global account under CN mode", oauthClientModeWorkBuddy, "www.workbuddy.ai", "www.workbuddy.ai", desktopUAAI, originRefererGlobal},
+		{"global account under intl mode", oauthClientModeWorkBuddyAI, "www.workbuddy.ai", "www.workbuddy.ai", desktopUAAI, originRefererGlobal},
+		{"CN account under CN mode", oauthClientModeWorkBuddy, "www.codebuddy.cn", "copilot.tencent.com", desktopUACN, "https://www.workbuddy.cn"},
+		{"CN account under intl mode", oauthClientModeWorkBuddyAI, "www.codebuddy.cn", "copilot.tencent.com", desktopUACN, "https://www.workbuddy.cn"},
 		{"legacy CN account without domain under cli mode", oauthClientModeCLI, "", "copilot.tencent.com", clientUA, originReferer},
 	}
 	for _, tc := range cases {

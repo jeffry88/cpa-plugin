@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.13.4
+
+### 改进
+
+- **作者归属更新**：插件 Metadata 的 `Author` 与插件商店 `registry.json` 中 WorkBuddy 条目的
+  `author` 由 `Hex` 改为 `jeffry88`（其余插件条目不变）。
+- **配置面板说明中文化**：全部配置项的 `Description` 改为中文（配置键 `Name`、类型 `Type`
+  与枚举值 `EnumValues` 保持不变），完整保留默认值、取值约束与风险警告（如
+  `scheduler_mode=off` 叠加 `lifecycle_auto=false` 时可能仍路由到耗尽账号、`proxy-url`
+  失败关闭与绕过 CPA request-log 说明、`models` 全量替换/无网络请求/无缓存语义）。
+- **新增 `oauth_client_version` 配置**：自定义 OAuth 登录时上报的 WorkBuddy 桌面版版本号，
+  仅对桌面通道（`workbuddy` / `workbuddy-ai`）生效，UA 中冻结的 `CLI/2.115.0` 段不变；
+  留空按通道使用内置默认版本，格式须为 2-4 段点分纯数字（最长 32 字符），非法值导致配置解析失败。
+  内置默认版本取自 2026-12 对官方更新接口
+  `https://www.workbuddy.cn/v2/update?platform=workbuddy-win32-x64-user`（`5.13.2.46730741`）与
+  `https://www.workbuddy.ai/v2/update?platform=workbuddy-win32-x64-user`（`5.13.4.47406245`）
+  的探测结果，分别取 `5.13.2` 与 `5.13.4`（原硬编码 `5.3.14` 已替换）；token 刷新在桌面 profile
+  下同样使用该版本号。
+
+### 其它
+
+- 版本号 0.13.3 → 0.13.4。
+
 ## 0.13.3
 
 ### 改进

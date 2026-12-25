@@ -362,7 +362,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "0.13.3"
+var version = "0.13.4"
 
 func wbRegistration() registration {
 	return registration{
@@ -370,27 +370,28 @@ func wbRegistration() registration {
 		Metadata: pluginapi.Metadata{
 			Name:             displayName,
 			Version:          version,
-			Author:           "Hex",
+			Author:           "jeffry88",
 			GitHubRepository: "https://github.com/jeffry88/cpa-plugin",
 			Logo:             pluginLogoURL,
 			ConfigFields: []pluginapi.ConfigField{
-				{Name: "checkin_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable daily auto check-in at 09:00 and 21:00 local time for CN accounts (default true)."},
-				{Name: "lifecycle_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Auto disable CN / delete Global when credits exhausted; re-enable CN after check-in restores credits (default true)."},
-				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable scheduled access-token refresh every 4 hours (02/06/10/14/18/22 local time) to prevent Keycloak offline-session expiry; also runs a catch-up at startup if today's window was missed (default true)."},
-				{Name: "activity_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable the daily growth activity report at 10:00 local time (default false). Reports conversation events for CN personal accounts so the streak advances and the first_buddy adoption gate is met; enterprise and Global accounts are skipped."},
-				{Name: "activity_report_count", Type: pluginapi.ConfigFieldTypeInteger, Description: "Conversation events reported per account per run (default 5, clamped to 1-50). The adoption gate needs five conversations."},
-				{Name: "travel_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable the cat-travel loop at 09:00 and 21:00 local time (default false). Adopts, departs and claims trips for CN personal accounts; claimed trips pay credits. Enterprise and Global accounts are skipped."},
-				{Name: "growth_tasks_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable the growth task centre at 10:00 and 01:00 local time (default false). Accepts and claims the tasks that complete through a conversation event (five conversations, GLM chat, night-owl chat); tasks needing a desktop/web fingerprint chain or a real-world action are deliberately left unaccepted. The conversation tasks require the first_buddy prerequisite (an adopted buddy), so pair this with travel_auto on accounts that have none yet — otherwise acceptance is refused and no events are sent. Enterprise and Global accounts are skipped."},
-				{Name: "desensitize", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Insert U+200B into configured blocked terms in system/developer prompt text and tool title/description fields (default false)."},
-				{Name: "desensitize_terms", Type: pluginapi.ConfigFieldTypeArray, Description: "Editable literal term list for desensitize; missing uses the built-in 85 terms and [] means an empty custom list."},
-				{Name: "models", Type: pluginapi.ConfigFieldTypeArray, Description: "Optional model IDs, single-line strings only. A non-empty list is the complete catalog: it is served as-is, with no network request and no cache access. Missing, null, or [] keeps dynamic WorkBuddy discovery."},
-				{Name: "oauth_client_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{oauthClientModeCLI, oauthClientModeWorkBuddy, oauthClientModeWorkBuddyAI}, Description: "OAuth login channel: cli (default), workbuddy (CN desktop, platform=workbuddy) or workbuddy-ai (international desktop, platform=workbuddy-ai on www.workbuddy.ai)."},
-				{Name: "enterprise_credits", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Probe strict CN enterprise credits before personal resource packages (default false; Global unchanged)."},
-				{Name: "management_key", Type: pluginapi.ConfigFieldTypeString, Description: "Optional Bearer key enforced by WorkBuddy for mutating management endpoints; also env WB_MANAGEMENT_KEY."},
-				{Name: "proxy-url", Type: pluginapi.ConfigFieldTypeString, Description: "Optional plugin-level proxy for all WorkBuddy HTTP traffic. Supports http, https, socks5, and socks5h; empty preserves existing routing and host-bridged calls inherit CPA. Invalid settings fail closed. Explicit proxy traffic bypasses CPA request-log."},
-				{Name: "scheduler_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{schedulerModeOff, schedulerModeCredits}, Description: "Multi-account selection: off (defer to built-in, default) or credits (pick the panel-selected account, with non-exhausted fallback). WARNING: when off + lifecycle_auto=false, exhausted accounts may still be routed — enable lifecycle_auto or set scheduler_mode=credits."},
-				{Name: "usage_report_url", Type: pluginapi.ConfigFieldTypeString, Description: "CPAMP usage import URL; usage reporting stays off unless this (or env USAGE_REPORT_URL) and a key are both set."},
-				{Name: "usage_report_key", Type: pluginapi.ConfigFieldTypeString, Description: "Optional CPAMP admin key override. Prefer auto-detect from env CPAMP_ADMIN_KEY / USAGE_REPORT_KEY or secret file /run/secrets/cpamp_admin_key."},
+				{Name: "checkin_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否启用每日自动签到（默认 true），本地时间 09:00 和 21:00 执行，仅对 CN 账号生效。"},
+				{Name: "lifecycle_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否启用积分生命周期自动管理（默认 true）：CN 积分耗尽时自动禁用、Global 积分耗尽时自动删除；CN 签到恢复积分后自动重新启用。"},
+				{Name: "token_keepalive", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否启用定时 access token 保活刷新（默认 true），本地时间每 4 小时一次（02/06/10/14/18/22 点），防止 Keycloak 离线会话过期；若当天首个窗口已错过且当前小时窗口尚未执行，启动时会补跑一次。"},
+				{Name: "activity_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否启用每日成长活动上报（默认 false），本地时间 10:00 执行。仅对 CN 个人账号上报对话事件以推进连续活跃天数并满足 first_buddy 领养前置门槛；企业账号和 Global 账号自动跳过。"},
+				{Name: "activity_report_count", Type: pluginapi.ConfigFieldTypeInteger, Description: "每次活动上报每个账号上报的对话事件条数（默认 5，会被限制在 1-50 范围内）。领养门槛需要 5 次对话。"},
+				{Name: "travel_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否启用猫咪旅行循环（默认 false），本地时间 09:00 和 21:00 执行。为 CN 个人账号执行领养、出发和领取旅行（领取后发放积分）；企业账号和 Global 账号自动跳过。"},
+				{Name: "growth_tasks_auto", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否启用成长任务中心（默认 false），本地时间 10:00 和 01:00 执行。自动接取并领取可通过对话事件完成的任务（5 次对话、GLM 对话、夜猫子对话）；需要桌面/Web 指纹链路或真实世界操作的任务刻意不自动接取。对话类任务依赖 first_buddy 前置条件（已领养伙伴），若账号尚未领养请同时开启 travel_auto，否则接取会被拒绝且不上报任何事件。企业账号和 Global 账号自动跳过。"},
+				{Name: "desensitize", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否在 system/developer 提示词文本及工具 title/description 字段中，向配置的敏感词内插入零宽空格 U+200B 进行脱敏（默认 false）。"},
+				{Name: "desensitize_terms", Type: pluginapi.ConfigFieldTypeArray, Description: "desensitize 使用的可编辑字面敏感词列表；未设置（missing）时使用内置的 85 个词条，设置为 [] 表示使用空的自定义词表。"},
+				{Name: "models", Type: pluginapi.ConfigFieldTypeArray, Description: "可选的模型 ID 列表，仅允许单行字符串（strings only、single-line）。非空列表（non-empty）即视为完整模型目录（complete catalog）：按列表原样返回，不发任何网络请求（no network request），也不读写缓存（no cache access）。未设置（missing）、为 null 或为 [] 时保持 WorkBuddy 动态模型发现。"},
+				{Name: "oauth_client_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{oauthClientModeCLI, oauthClientModeWorkBuddy, oauthClientModeWorkBuddyAI}, Description: "OAuth 登录通道：cli（默认，CLI 客户端）、workbuddy（国内桌面版，platform=workbuddy）或 workbuddy-ai（国际桌面版，在 www.workbuddy.ai 上使用 platform=workbuddy-ai）。"},
+				{Name: "oauth_client_version", Type: pluginapi.ConfigFieldTypeString, Description: "OAuth 登录使用的 WorkBuddy 桌面版版本号。留空时按通道使用内置默认版本（国内 workbuddy 为 5.13.2，国际 workbuddy-ai 为 5.13.4）；仅对桌面通道（workbuddy / workbuddy-ai）生效，cli 通道不受影响。格式为点分数字版本（2-4 段，如 5.13.2 或 5.13.2.46730741，最长 32 字符）；非法值会导致插件配置解析失败（fail closed，拒绝加载该配置）。"},
+				{Name: "enterprise_credits", Type: pluginapi.ConfigFieldTypeBoolean, Description: "是否在个人资源包之前优先探测严格的 CN 企业积分（默认 false；Global 行为不变）。"},
+				{Name: "management_key", Type: pluginapi.ConfigFieldTypeString, Description: "可选的 Bearer 密钥，设置后 WorkBuddy 会强制校验调用写操作（mutating）管理接口的该密钥；也可通过环境变量 WB_MANAGEMENT_KEY 设置。"},
+				{Name: "proxy-url", Type: pluginapi.ConfigFieldTypeString, Description: "可选的插件级代理，用于 WorkBuddy 的全部 HTTP 流量。支持 http、https、socks5、socks5h；留空则保持现有路由，通过宿主桥发起的调用继承（inherit）CPA 代理。配置无效或代理运行失败时采取 fail closed（拒绝失败关闭），绝不回退直连。显式代理流量由插件直接发送，会绕过 CPA request-log（不会出现在 request-log 中）。"},
+				{Name: "scheduler_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{schedulerModeOff, schedulerModeCredits}, Description: "多账号选择策略：off（交给宿主内置调度，默认）或 credits（优先选择面板选中的账号 panel-selected，并在其耗尽时回退到非耗尽账号）。警告：当设置为 off 且 lifecycle_auto=false 时，耗尽的账号仍可能被路由使用（可能仍路由到耗尽账号）——请开启 lifecycle_auto 或将 scheduler_mode 设为 credits。"},
+				{Name: "usage_report_url", Type: pluginapi.ConfigFieldTypeString, Description: "CPAMP 用量上报导入地址；只有同时设置了该地址（或环境变量 USAGE_REPORT_URL）和密钥时才开启用量上报，否则保持关闭。"},
+				{Name: "usage_report_key", Type: pluginapi.ConfigFieldTypeString, Description: "可选的 CPAMP 管理密钥覆盖值。建议优先从环境变量 CPAMP_ADMIN_KEY / USAGE_REPORT_KEY 或密钥文件 /run/secrets/cpamp_admin_key 自动读取。"},
 			},
 		},
 		Capabilities: registrationCapability{

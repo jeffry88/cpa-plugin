@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -102,6 +103,37 @@ func TestParseFeatureRuntimeAcceptsEveryOAuthClientMode(t *testing.T) {
 	}
 }
 
+func TestParseFeatureRuntimeOAuthClientVersion(t *testing.T) {
+	for _, raw := range []string{"", "oauth_client_version: \"\"\n", "oauth_client_version: '   '\n"} {
+		cfg, err := parseFeatureRuntime([]byte(raw))
+		if err != nil {
+			t.Fatalf("parseFeatureRuntime(%q): %v", raw, err)
+		}
+		if cfg.oauthClientVersion != "" {
+			t.Fatalf("empty oauth_client_version stored as %q, want empty (runtime fallback)", cfg.oauthClientVersion)
+		}
+	}
+	for _, v := range []string{"5.13.2", "5.13.2.46730741", "5.13"} {
+		cfg, err := parseFeatureRuntime([]byte("oauth_client_version: " + v + "\n"))
+		if err != nil {
+			t.Fatalf("valid oauth_client_version %q rejected: %v", v, err)
+		}
+		if cfg.oauthClientVersion != v {
+			t.Fatalf("oauthClientVersion = %q, want %q", cfg.oauthClientVersion, v)
+		}
+	}
+	for _, v := range []string{
+		"5.13 .2", "5.13.2 x", "5", "5.", ".5", "5.13.2.1.4", "abc", "5..13", "5.13.2\r\n5.14", "5.13.2\t5.14",
+		"1.2.3.4.5.6.7.8.9.0.1.2.3.4.5.6", // >32 chars
+	} {
+		raw := []byte(fmt.Sprintf("oauth_client_version: %q\n", v))
+		if _, err := parseFeatureRuntime(raw); err == nil {
+			t.Fatalf("invalid oauth_client_version %q accepted (raw=%q)", v, raw)
+		} else if !strings.Contains(err.Error(), "oauth_client_version must be a dotted numeric version like 5.13.2") {
+			t.Fatalf("unexpected error for %q: %v", v, err)
+		}
+	}
+}
 func TestDesensitizeMatcherIsLiteralCaseInsensitiveConvergentAndIdempotent(t *testing.T) {
 	cfg, err := parseFeatureRuntime([]byte("desensitize: true\ndesensitize_terms: [exploit, DDoS, DoS, kill, attack, noreply@anthropic.com, Anthropic, abc, bcd, 'a+b', Codex, codex]\n"))
 	if err != nil {

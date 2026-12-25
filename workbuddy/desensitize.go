@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	zeroWidthSpace           = "\u200b"
-	oauthClientModeCLI       = "cli"
-	oauthClientModeWorkBuddy = "workbuddy"
+	zeroWidthSpace              = "\u200b"
+	OAuthClientVersionConfigKey = "oauth_client_version"
+	oauthClientModeCLI          = "cli"
+	oauthClientModeWorkBuddy    = "workbuddy"
 	// oauthClientModeWorkBuddyAI is the international (WorkBuddy AI) channel:
 	// login against www.workbuddy.ai with platform=workbuddy-ai.
 	oauthClientModeWorkBuddyAI = "workbuddy-ai"
@@ -50,6 +51,7 @@ type featureRuntimeConfig struct {
 	desensitizeSource         string
 	matcher                   *desensitizeMatcher
 	oauthClientMode           string
+	oauthClientVersion        string
 	enterpriseCredits         bool
 	enterpriseCreditsExplicit bool
 	configuredModels          []string
@@ -77,11 +79,12 @@ func currentFeatureRuntime() *featureRuntimeConfig {
 }
 
 type featureConfigYAML struct {
-	Desensitize       *bool     `yaml:"desensitize"`
-	DesensitizeTerms  *[]string `yaml:"desensitize_terms"`
-	OAuthClientMode   string    `yaml:"oauth_client_mode"`
-	EnterpriseCredits *bool     `yaml:"enterprise_credits"`
-	Models            yaml.Node `yaml:"models"`
+	Desensitize        *bool     `yaml:"desensitize"`
+	DesensitizeTerms   *[]string `yaml:"desensitize_terms"`
+	OAuthClientMode    string    `yaml:"oauth_client_mode"`
+	OAuthClientVersion string    `yaml:"oauth_client_version"`
+	EnterpriseCredits  *bool     `yaml:"enterprise_credits"`
+	Models             yaml.Node `yaml:"models"`
 }
 
 func parseFeatureRuntime(raw []byte) (*featureRuntimeConfig, error) {
@@ -103,6 +106,10 @@ func parseFeatureRuntime(raw []byte) (*featureRuntimeConfig, error) {
 		return nil, errors.New("oauth_client_mode must be cli, workbuddy or workbuddy-ai")
 	}
 
+	clientVersion := strings.TrimSpace(doc.OAuthClientVersion)
+	if clientVersion != "" && !validDottedNumericVersion(clientVersion) {
+		return nil, errors.New("oauth_client_version must be a dotted numeric version like 5.13.2")
+	}
 	terms, source, err := normalizedDesensitizeTerms(doc.DesensitizeTerms)
 	if err != nil {
 		return nil, err
@@ -121,10 +128,35 @@ func parseFeatureRuntime(raw []byte) (*featureRuntimeConfig, error) {
 		desensitizeSource:         source,
 		matcher:                   matcher,
 		oauthClientMode:           mode,
+		oauthClientVersion:        clientVersion,
 		enterpriseCredits:         doc.EnterpriseCredits != nil && *doc.EnterpriseCredits,
 		enterpriseCreditsExplicit: doc.EnterpriseCredits != nil,
 		configuredModels:          models,
 	}, nil
+}
+
+// validDottedNumericVersion accepts 2-4 non-empty numeric segments joined by
+// dots, at most 32 bytes, with no whitespace (trimmed input only) or separators.
+func validDottedNumericVersion(v string) bool {
+	if v == "" || len(v) > 32 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c < '0' || c > '9') && c != '.' {
+			return false
+		}
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 || len(parts) > 4 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizedConfiguredModels(node yaml.Node) ([]string, error) {

@@ -113,6 +113,11 @@ plugins:
       #                  由 domain 字段决定后续路由，自动走 Global 网关。
       oauth_client_mode: "cli"
 
+      # OAuth 登录使用的 WorkBuddy 桌面版版本号（默认 "" 留空）。
+      # 留空按通道用内置默认：workbuddy（CN）5.13.2，workbuddy-ai（国际）5.13.4。
+      # 仅对桌面通道生效，cli 通道不受影响；格式为 2-4 段点分数字（如 5.13.2），非法值 fail closed。
+      oauth_client_version: ""
+
       # CN 账号每日自动签到（默认 true），09:00 和 21:00 本地时间。
       checkin_auto: true
 
