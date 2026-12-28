@@ -482,7 +482,11 @@ func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]b
 	}
 	occupied := make(map[string]bool, len(files))
 	for _, f := range files {
-		if name := strings.TrimSpace(f.Name); name != "" {
+		name := strings.TrimSpace(f.Name)
+		if path := strings.TrimSpace(f.Path); name == "" && path != "" {
+			name = filepath.Base(path)
+		}
+		if name != "" {
 			occupied[strings.ToLower(name)] = true
 		}
 	}
@@ -617,25 +621,20 @@ func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]b
 	return nil, occupied
 }
 
-// safeLoginPollFallbackFileName picks workbuddy-<uid>.json when free, else
-// workbuddy-<uid>-2.json … -50.json, so a collision never overwrites another
-// account's file. List-failure callers pass nil and keep the default name.
+// safeLoginPollFallbackFileName picks the canonical name when free, otherwise
+// appends a numeric suffix so known collisions never overwrite another file.
 func safeLoginPollFallbackFileName(sa *storedAuth, occupied map[string]bool) string {
-	def := toAuthDataForLoginPoll(sa).FileName
-	if occupied == nil || sa == nil {
-		return def
+	name := authFileNameFor(sa)
+	if !occupied[strings.ToLower(name)] {
+		return name
 	}
-	stem := strings.TrimSuffix(authFileNameFor(sa), ".json")
-	for i := 1; i <= 50; i++ {
-		name := stem + ".json"
-		if i > 1 {
-			name = fmt.Sprintf("%s-%d.json", stem, i)
-		}
+	stem := strings.TrimSuffix(name, ".json")
+	for i := 2; ; i++ {
+		name = fmt.Sprintf("%s-%d.json", stem, i)
 		if !occupied[strings.ToLower(name)] {
 			return name
 		}
 	}
-	return def
 }
 
 func handleRefreshAuth(raw []byte) ([]byte, error) {

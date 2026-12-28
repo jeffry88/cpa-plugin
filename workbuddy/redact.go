@@ -24,7 +24,7 @@ var (
 	// match (some upstreams return header.payload only when signature is empty).
 	redactREJWTLoose = regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}(?:\.[A-Za-z0-9_\-]{4,}){1,2}\b`)
 	redactREEmail    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	redactREAuthFile = regexp.MustCompile(`(?i)workbuddy-[A-Za-z0-9_-]{1,}\.json`)
+	redactREAuthFile = regexp.MustCompile(`(?i)workbuddy-[A-Za-z0-9._-]+\.json`)
 )
 
 // redactSecrets strips bearer tokens / JWT-like blobs from error bodies before usage publish.

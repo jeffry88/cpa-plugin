@@ -67,6 +67,7 @@ func TestRedactSecrets_LeakVariants(t *testing.T) {
 		{"open workbuddy-123456789012.json failed", []string{"workbuddy-123456789012.json", "123456789012"}, "open workbuddy-***.json failed"},
 		{"open workbuddy-123456789012-2.json failed", []string{"workbuddy-123456789012-2.json", "123456789012"}, "open workbuddy-***.json failed"},
 		{"open workbuddy-ab_cd12.json failed", []string{"workbuddy-ab_cd12.json", "ab_cd12"}, "open workbuddy-***.json failed"},
+		{"open workbuddy-abcd1234-user_example.test.json failed", []string{"user_example.test", "abcd1234"}, "open workbuddy-***.json failed"},
 		{`{"Authorization":"Digest username=\"u\", nonce=\"n\", response=\"abcd\""}`, []string{"nonce", "response", "abcd", `\"u\"`}, `{"Authorization":"***"}`},
 		{`Authorization=Digest username="u", nonce="n"`, []string{"nonce", `"u"`, `"n"`}, "Authorization=Digest ***"},
 		{"workbuddy-abc.json", []string{"workbuddy-abc.json", "abc"}, "workbuddy-***.json"},

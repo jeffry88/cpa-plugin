@@ -8,7 +8,7 @@
 
 ## 功能
 
-- **OAuth 登录** — 通过宿主 auth store 管理多账号 `workbuddy-<uid>.json`，
+- **OAuth 登录** — 通过宿主 auth store 管理多账号 `workbuddy-<uid8>-<标识>.json`，
   CN 和 Global 共用一个插件、一份配置。`oauth_client_mode` 选择登录通道：
   `cli`（默认）、`workbuddy`（国内桌面版，`platform=workbuddy` 走
   `copilot.tencent.com`）、`workbuddy-ai`（国际桌面版，`platform=workbuddy-ai`
@@ -67,7 +67,11 @@ plugins:
 
 从 CPA 侧边栏打开 WorkBuddy 面板（或直接访问
 `/v0/resource/plugins/workbuddy/panel`），点 **登录** 走 OAuth 流程。
-每个账号登录一次，插件会把 `workbuddy-<uid>.json` 写入 auth store。
+新账号保存为 `workbuddy-<uid8>-<标识>.json`：`uid8` 是 UID 的前八个字符，
+标识为经过文件名清理的登录名。没有可用标识时保存为 `workbuddy-<uid8>.json`。
+CPA 的 auth 卡片标题读取顶层 `email`，优先显示 Global 邮箱或 CN 昵称（手机号）。
+重新登录保留已有文件名；生命周期或保活写回时，符合条件的旧文件会在新文件名
+未被占用时迁移。迁移会改变 auth ID，并重置该账号的 usage/cooldown 状态。
 
 ### 4. 调用
 

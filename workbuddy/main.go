@@ -362,7 +362,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "0.13.4"
+var version = "0.13.5"
 
 func wbRegistration() registration {
 	return registration{
@@ -737,7 +737,7 @@ func toAuthData(sa *storedAuth) pluginapi.AuthData {
 // authMetadataUserKeys are the top-level auth-file fields the host treats as
 // user configuration. They must survive every plugin-driven rewrite, so a
 // carrier built from an auth file only forwards these keys (never credentials
-// or plugin-owned presentation fields).
+// or plugin-owned presentation fields such as the computed email).
 var authMetadataUserKeys = []string{
 	"weight",
 	"priority",
@@ -786,22 +786,20 @@ func parseAuthMetadataCarrier(raw []byte) map[string]any {
 func toAuthDataOpts(sa *storedAuth, cr *creditsSummary, disabled bool, carrier map[string]any) pluginapi.AuthData {
 	storage, _ := json.Marshal(sa)
 	id := providerName
-	fileName := authFileName
 	if sa != nil {
 		if uid := sanitizeUIDForFileName(sa.Account.UID); uid != "" {
 			id = uid
-			fileName = "workbuddy-" + uid + ".json"
 		}
 	}
 	label := labelForAuth(sa)
 	meta := enrichAuthMetadata(sa, cr, disabled)
-	// Host-owned keys stay authoritative: `note` is the plugin's live credits
-	// summary and `disabled` is the lifecycle flag. Everything else the user
-	// configured is carried through untouched.
+	// Plugin-owned keys stay authoritative. In particular, a refresh carrier
+	// can contain a previously saved email; never copy it, even when the new
+	// identity is empty. User configuration is still carried through untouched.
 	meta["note"] = displayNote(sa, cr, disabled)
 	meta["disabled"] = disabled
 	for key, value := range carrier {
-		if _, pluginOwned := meta[key]; pluginOwned {
+		if _, pluginOwned := meta[key]; pluginOwned || key == "email" {
 			continue
 		}
 		meta[key] = value
@@ -809,12 +807,12 @@ func toAuthDataOpts(sa *storedAuth, cr *creditsSummary, disabled bool, carrier m
 	return pluginapi.AuthData{
 		Provider:    providerName,
 		ID:          id,
-		FileName:    fileName,
+		FileName:    authFileNameFor(sa),
 		Label:       label,
 		Disabled:    disabled,
 		StorageJSON: storage,
 		// Standardized auth metadata. `type` is required by the host for
-		// auth-file classification; `logo`/`note`/`disabled` surface on auth rows.
+		// auth-file classification; `email`/`logo`/`note`/`disabled` surface on auth rows.
 		Metadata: meta,
 	}
 }

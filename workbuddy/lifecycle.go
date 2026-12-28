@@ -72,6 +72,7 @@ func pruneLifecycleState() {
 var (
 	lifecycleHostAuthGetPhysical = hostAuthGetPhysical
 	lifecyclePersistMigrate      = hostAuthPersistMigrate
+	lifecyclePeerAuthDir         = peerAuthDir
 )
 
 // parseFreshStored re-parses the credential from the freshly re-read physical
@@ -181,32 +182,33 @@ func deleteAuth(authIndex, authID string, sa *storedAuth) error {
 	if err != nil {
 		return err
 	}
+	name := strings.TrimSpace(phys.Name)
 	path := strings.TrimSpace(phys.Path)
-	if path == "" {
-		// Try to reconstruct path from peer WorkBuddy files' directory + canonical name.
-		name := authFileNameFor(sa)
-		if phys.Name != "" && !isLegacyWorkbuddyAuthName(phys.Name) {
-			name = phys.Name
-		} else if strings.TrimSpace(phys.Name) != "" && isLegacyWorkbuddyAuthName(phys.Name) {
-			name = authFileNameFor(sa)
-		}
-		if dir := peerAuthDir(); dir != "" && name != "" {
+	if path == "" && name != "" {
+		// A guessed canonical sibling may belong to a different account.
+		// Reconstruct only from the reported name and verify the UID.
+		if dir := lifecyclePeerAuthDir(); dir != "" && filepath.Base(name) == name && !strings.ContainsAny(name, `/\`) {
 			candidate := filepath.Join(dir, name)
-			if isSafeWorkbuddyAuthPath(candidate) {
-				path = candidate
+			if filepath.IsAbs(candidate) && isSafeWorkbuddyAuthPath(candidate) {
+				if raw, err := os.ReadFile(candidate); err == nil {
+					if !shouldDeleteLegacyForUID(raw, sa.Account.UID) {
+						return fmt.Errorf("refusing to delete or disable auth: reconstructed file UID could not be verified")
+					}
+					path = candidate
+				}
 			}
 		}
 	}
 	if path == "" {
-		// Last resort: disable instead of silent no-op (never invent a random path).
+		// Last resort: disable the existing file in place, never create a
+		// canonical file (which could overwrite another account).
+		if name == "" {
+			return fmt.Errorf("cannot delete or disable auth without a path or existing name")
+		}
 		note := displayNote(sa, nil, true) + " · 应删除但无 path"
 		raw, berr := buildAuthFileJSON(physJSON(phys), sa, true, note, nil)
 		if berr != nil {
 			return fmt.Errorf("no path and build failed: %w", berr)
-		}
-		name := authFileNameFor(sa)
-		if phys.Name != "" && !isLegacyWorkbuddyAuthName(phys.Name) {
-			name = phys.Name
 		}
 		if err := lifecyclePersistMigrate(name, "", "", raw); err != nil {
 			return err
@@ -628,25 +630,23 @@ func resolveAuthIndexAndID(authID string) (string, string) {
 	if err != nil {
 		return "", ""
 	}
-	// Prefer O(list) name/id match before per-account host.auth.get (A-22).
-	// Multi-account files are workbuddy-<uid>.json; list Name/ID usually carry that.
-	wantName := "workbuddy-" + authID + ".json"
+	// Prefer explicit host identity before inferring it from a filename.
 	for _, f := range files {
 		if f.AuthIndex == authID || f.ID == authID || f.Name == authID {
 			return f.AuthIndex, f.ID
 		}
-		if listEntryMatchesUID(f, authID, wantName) {
-			return f.AuthIndex, f.ID
-		}
 	}
-	// Slow path: only when list metadata lacks uid (rare legacy shapes).
-	for _, f := range files {
-		sa, err := hostAuthGet(f.AuthIndex)
-		if err != nil {
-			continue
-		}
-		if strings.TrimSpace(sa.Account.UID) == authID {
-			return f.AuthIndex, f.ID
+	// Short prefixes can collide. Verify the UID in the credential before
+	// targeting it for any lifecycle action; probe likely matches first.
+	for _, wantNameMatch := range []bool{true, false} {
+		for _, f := range files {
+			if listEntryMatchesUID(f, authID) != wantNameMatch {
+				continue
+			}
+			sa, err := hostAuthGet(f.AuthIndex)
+			if err == nil && strings.EqualFold(strings.TrimSpace(sa.Account.UID), authID) {
+				return f.AuthIndex, f.ID
+			}
 		}
 	}
 	return "", ""
@@ -670,65 +670,87 @@ func invalidateAccountCredits(authID, authUID string) {
 	if authID != "" {
 		invalidateCredits(authID)
 	}
+	authUID = strings.TrimSpace(authUID)
 	if authUID == "" || authUID == authID {
 		return
 	}
-	// Also drop any cache keyed by auth_index that maps to this UID.
 	files, err := hostAuthList()
 	if err != nil {
 		return
 	}
-	wantName := "workbuddy-" + authUID + ".json"
-	matchedByName := false
-	for _, f := range files {
-		if f.AuthIndex == authID || f.ID == authID || f.Name == authID {
-			invalidateCredits(f.ID)
-			continue
-		}
-		if listEntryMatchesUID(f, authUID, wantName) {
-			invalidateCredits(f.ID)
-			matchedByName = true
-		}
-	}
-	if matchedByName {
-		return
-	}
-	// Slow path: legacy names without uid in list metadata.
-	for _, f := range files {
-		if f.AuthIndex == authID {
-			continue
-		}
+	contentMatches := func(f pluginapi.HostAuthFileEntry) bool {
 		sa, err := hostAuthGet(f.AuthIndex)
-		if err != nil {
-			continue
-		}
-		if strings.TrimSpace(sa.Account.UID) == authUID {
+		return err == nil && strings.EqualFold(strings.TrimSpace(sa.Account.UID), authUID)
+	}
+	matched := false
+	unmatched := make([]pluginapi.HostAuthFileEntry, 0)
+	for _, f := range files {
+		switch {
+		case authID != "" && (f.AuthIndex == authID || f.ID == authID || f.Name == authID):
 			invalidateCredits(f.ID)
+		case listEntryHasFullUID(f, authUID):
+			invalidateCredits(f.ID)
+			matched = true
+		case listEntryMatchesUID(f, authUID), isLegacyWorkbuddyAuthName(f.Name), isLegacyWorkbuddyAuthName(f.ID):
+			// The bare legacy name contains no UID and a short prefix is not
+			// conclusive. Use the content, even when another alias matched.
+			if contentMatches(f) {
+				invalidateCredits(f.ID)
+				matched = true
+			}
+		default:
+			unmatched = append(unmatched, f)
+		}
+	}
+	if !matched {
+		for _, f := range unmatched {
+			if contentMatches(f) {
+				invalidateCredits(f.ID)
+			}
 		}
 	}
 }
 
-// listEntryMatchesUID reports whether host list metadata already encodes the UID
-// (workbuddy-<uid>.json naming). Pure helper for O(list) cache invalidation.
-func listEntryMatchesUID(f pluginapi.HostAuthFileEntry, uid, wantName string) bool {
-	if uid == "" {
+func listEntryHasFullUID(f pluginapi.HostAuthFileEntry, uid string) bool {
+	full := sanitizeUIDForFileName(uid)
+	if full == "" {
 		return false
 	}
-	if strings.EqualFold(f.Name, wantName) || strings.EqualFold(f.ID, wantName) {
-		return true
-	}
-	base := strings.TrimSuffix(f.Name, ".json")
-	return strings.EqualFold(base, "workbuddy-"+uid)
+	stem := providerName + "-" + full
+	return strings.EqualFold(f.Name, stem) || strings.EqualFold(f.Name, stem+".json") || strings.EqualFold(f.ID, stem+".json")
 }
 
-// enrichAuthMetadata builds Metadata map for AuthData (type/logo/note/disabled).
+// listEntryMatchesUID recognizes full-UID, short-UID, and identified filenames.
+// A short name is only a hint. workbuddy.json must be resolved from content.
+func listEntryMatchesUID(f pluginapi.HostAuthFileEntry, uid string) bool {
+	if listEntryHasFullUID(f, uid) {
+		return true
+	}
+	prefix := authFileUIDPrefix(uid)
+	if prefix == "" {
+		return false
+	}
+	stem := providerName + "-" + prefix
+	for _, name := range []string{f.Name, f.ID} {
+		base, ext := strings.CutSuffix(strings.ToLower(strings.TrimSpace(name)), ".json")
+		if ext && (base == stem || (strings.HasPrefix(base, stem+"-") && len(base) > len(stem)+1)) {
+			return true
+		}
+	}
+	return false
+}
+
+// enrichAuthMetadata builds Metadata for the host's auth row and card title.
 func enrichAuthMetadata(sa *storedAuth, cr *creditsSummary, disabled bool) map[string]any {
-	note := displayNote(sa, cr, disabled)
-	return map[string]any{
+	meta := map[string]any{
 		"type":     providerName,
 		"provider": providerName,
 		"logo":     pluginLogoURL,
-		"note":     note,
+		"note":     displayNote(sa, cr, disabled),
 		"disabled": disabled,
 	}
+	if email := accountEmailFor(sa); email != "" {
+		meta["email"] = email
+	}
+	return meta
 }

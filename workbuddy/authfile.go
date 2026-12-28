@@ -1,8 +1,7 @@
-// authfile.go owns every physical auth-file path the plugin touches: the
-// workbuddy-<uid>.json naming rule, UID sanitization (path-traversal defense),
-// path safety checks, and the read / write / delete helpers that talk to the
-// host's auth store via host.auth.* RPC. Callers above (lifecycle reconcile)
-// decide when to disable / re-enable / delete; this file decides how.
+// authfile.go owns WorkBuddy's auth-file naming rule, path safety checks, and
+// the read / write / delete helpers that talk to the host's auth store via
+// host.auth.* RPC. Callers above (lifecycle reconcile) decide when to disable,
+// re-enable, or delete; this file decides how.
 package main
 
 import (
@@ -12,14 +11,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
-// authFileNameFor matches toAuthData naming: always workbuddy-<uid>.json when UID is known.
-// Bare "workbuddy.json" is legacy single-account only (no UID).
-var unsafeUIDChars = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
+var (
+	unsafeUIDChars      = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
+	unsafeIdentityChars = regexp.MustCompile(`[^a-zA-Z0-9._-]|\.{2,}`)
+	legacyUIDAuthName   = regexp.MustCompile(`(?i)^workbuddy-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$`)
+)
 
 func sanitizeUIDForFileName(uid string) string {
 	uid = strings.TrimSpace(uid)
@@ -33,20 +35,55 @@ func sanitizeUIDForFileName(uid string) string {
 	return uid
 }
 
+func sanitizeIdentityToken(s string) string {
+	s = strings.Trim(unsafeIdentityChars.ReplaceAllString(s, "_"), "._")
+	if len(s) > 32 {
+		s = strings.Trim(s[:32], "._")
+	}
+	return s
+}
+
+func accountUIDPrefix(uid string) string {
+	uid = strings.TrimSpace(uid)
+	n := 0
+	for i := range uid {
+		if n == 8 {
+			return uid[:i]
+		}
+		n++
+	}
+	return uid
+}
+
+func authFileUIDPrefix(uid string) string {
+	return sanitizeUIDForFileName(strings.ToLower(accountUIDPrefix(uid)))
+}
+
+// authFileNameFor returns the canonical name for a new credential. Existing
+// auth records can keep their host-provided filename.
 func authFileNameFor(sa *storedAuth) string {
 	if sa != nil {
-		if uid := sanitizeUIDForFileName(sa.Account.UID); uid != "" {
-			return "workbuddy-" + uid + ".json"
+		if uid := authFileUIDPrefix(sa.Account.UID); uid != "" {
+			stem := providerName + "-" + uid
+			if identity := sanitizeIdentityToken(jwtPreferredUsername(sa.Auth.AccessToken)); identity != "" {
+				stem += "-" + identity
+			}
+			return stem + ".json"
 		}
 	}
 	return authFileName
 }
 
-// isLegacyWorkbuddyAuthName reports the historical single-file name that collides
-// with multi-account workbuddy-<uid>.json for the same credential.
-
+// isLegacyWorkbuddyAuthName reports the original single-file name.
 func isLegacyWorkbuddyAuthName(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), authFileName)
+}
+
+// A full UUID-shaped name is legacy only when its suffix equals the stored
+// UID. A short UID with a hyphenated identity is not sufficient evidence.
+func isLegacyWorkbuddyAuthNameForUID(name, uid string) bool {
+	return isLegacyWorkbuddyAuthName(name) || (legacyUIDAuthName.MatchString(name) &&
+		strings.EqualFold(name, providerName+"-"+strings.TrimSpace(uid)+".json"))
 }
 
 func shouldDeleteLegacyForUID(raw []byte, uid string) bool {
@@ -58,31 +95,32 @@ func shouldDeleteLegacyForUID(raw []byte, uid string) bool {
 	return err == nil && strings.EqualFold(strings.TrimSpace(sa.Account.UID), uid)
 }
 
-// resolveAuthFileTarget picks the canonical file name + path for save/delete.
-// Prefer workbuddy-<uid>.json; if the host still points at legacy workbuddy.json
-// for a UID-bearing account, rewrite to the uid name and schedule legacy removal.
-
-func resolveAuthFileTarget(sa *storedAuth, phys *hostAuthPhysical) (name, path string, legacyPath string) {
-	name = authFileNameFor(sa)
-	if phys != nil {
-		path = strings.TrimSpace(phys.Path)
-		physName := strings.TrimSpace(phys.Name)
-		if physName != "" && !isLegacyWorkbuddyAuthName(physName) {
-			// Already on multi-account name — keep host name (should match uid form).
-			name = physName
-		}
-		if isLegacyWorkbuddyAuthName(physName) || isLegacyWorkbuddyAuthName(filepath.Base(path)) {
-			if sa != nil && strings.TrimSpace(sa.Account.UID) != "" {
-				// Migrate: write canonical, delete legacy path after save.
-				legacyPath = path
-				if isLegacyWorkbuddyAuthName(filepath.Base(path)) {
-					// path stays legacy until we write canonical beside it
-				}
-				// After persist to name, remove legacyPath if different.
-			}
-		}
+// resolveAuthFileTarget preserves an existing host name unless it can safely
+// migrate a UID-verified legacy file to a free canonical sibling.
+func resolveAuthFileTarget(sa *storedAuth, phys *hostAuthPhysical) (name, path, legacyPath string) {
+	canonical := authFileNameFor(sa)
+	if phys == nil {
+		return canonical, "", ""
 	}
-	return name, path, legacyPath
+	name = strings.TrimSpace(phys.Name)
+	path = strings.TrimSpace(phys.Path)
+	base := filepath.Base(path)
+	if name == "" && isSafeWorkbuddyAuthPath(path) {
+		name = base
+	}
+	if name == "" {
+		name = canonical
+	}
+	if sa == nil || strings.EqualFold(name, canonical) || !strings.EqualFold(name, base) ||
+		!filepath.IsAbs(path) || !isSafeWorkbuddyAuthPath(path) ||
+		!isLegacyWorkbuddyAuthNameForUID(name, sa.Account.UID) ||
+		!shouldDeleteLegacyForUID(phys.JSON, sa.Account.UID) {
+		return name, path, ""
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), canonical)); !os.IsNotExist(err) {
+		return name, path, "" // Occupied or inaccessible: don't overwrite it.
+	}
+	return canonical, path, path
 }
 
 // hostAuthPersist saves via host API only. Dual-writing the physical path after
@@ -120,8 +158,8 @@ func hostAuthGetPhysical(authIndex string) (*hostAuthPhysical, error) {
 	}, nil
 }
 
-// hostAuthSaveJSON persists credential JSON via host.auth.save.
-
+// hostAuthPersist saves via host API only. Dual-writing the physical path after
+// a successful host.auth.save can re-fire the watcher.
 func hostAuthPersist(name, path string, raw []byte) error {
 	_ = path // reserved for callers that still pass physical path for migrate logic
 	name = strings.TrimSpace(name)
@@ -131,28 +169,37 @@ func hostAuthPersist(name, path string, raw []byte) error {
 	return hostAuthSaveJSON(name, raw)
 }
 
-// hostAuthPersistMigrate is like hostAuthPersist but also removes a legacy path
-// when the canonical name differs (workbuddy.json → workbuddy-<uid>.json).
+var authFileMigrationMu sync.Mutex
 
+// hostAuthPersistMigrate saves the canonical file before removing a same-UID
+// legacy file. Recheck occupancy while serializing plugin migrations: two
+// old filenames with the same new canonical name may have planned a move.
 func hostAuthPersistMigrate(name, path, legacyPath string, raw []byte) error {
-	if err := hostAuthPersist(name, path, raw); err != nil {
+	return persistMigratingAuthFile(name, path, legacyPath, raw, hostAuthPersist)
+}
+
+func persistMigratingAuthFile(name, path, legacyPath string, raw []byte, persist func(string, string, []byte) error) error {
+	if legacyPath == "" || strings.EqualFold(filepath.Base(legacyPath), name) {
+		return persist(name, path, raw)
+	}
+	authFileMigrationMu.Lock()
+	defer authFileMigrationMu.Unlock()
+	dir := filepath.Dir(legacyPath)
+	if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+		return persist(filepath.Base(legacyPath), path, raw)
+	}
+	if err := persist(name, path, raw); err != nil {
 		return err
 	}
-	// If path was legacy and name is canonical, also write canonical path next to it.
-	if legacyPath != "" && !strings.EqualFold(filepath.Base(legacyPath), name) {
-		target, targetErr := parseStored(raw)
-		legacyRaw, legacyErr := os.ReadFile(legacyPath)
-		if targetErr == nil && legacyErr == nil && shouldDeleteLegacyForUID(legacyRaw, target.Account.UID) {
-			_ = deleteAuthFileInDir(legacyPath, filepath.Dir(legacyPath))
-		}
+	target, targetErr := parseStored(raw)
+	legacyRaw, legacyErr := os.ReadFile(legacyPath)
+	if targetErr == nil && legacyErr == nil && shouldDeleteLegacyForUID(legacyRaw, target.Account.UID) {
+		_ = deleteAuthFileInDir(legacyPath, dir)
 	}
-	// If path points at legacy but name is uid form, do not dual-write path (would keep legacy alive).
 	return nil
 }
 
-// buildAuthFileJSON produces host-save payload: nested storage + top-level metadata.
-// extra merges additional top-level keys (optional).
-
+// hostAuthSaveJSON persists credential JSON via host.auth.save.
 func hostAuthSaveJSON(name string, raw []byte) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -177,8 +224,6 @@ func hostAuthSaveJSON(name string, raw []byte) error {
 	}
 	return nil
 }
-
-// lifecycleStateUnchanged avoids redundant saves when note/disabled unchanged.
 
 // buildAuthFileJSON produces host-save payload: nested storage + top-level
 // metadata. It starts from the auth file the host already holds (physical, may
@@ -222,6 +267,12 @@ func buildAuthFileJSON(physical []byte, sa *storedAuth, disabled bool, note stri
 	for k, v := range extra {
 		out[k] = v
 	}
+	// Like AuthData metadata, email is plugin-owned, including when absent.
+	if email := accountEmailFor(sa); email != "" {
+		out["email"] = email
+	} else {
+		delete(out, "email")
+	}
 	return json.Marshal(out)
 }
 
@@ -243,6 +294,11 @@ func buildRefreshedAuthJSON(physical []byte, sa *storedAuth) ([]byte, error) {
 	}
 	doc["auth"] = nested["auth"]
 	doc["account"] = nested["account"]
+	if email := accountEmailFor(sa); email != "" {
+		doc["email"], _ = json.Marshal(email)
+	} else {
+		delete(doc, "email")
+	}
 	return json.Marshal(doc)
 }
 

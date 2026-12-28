@@ -161,10 +161,9 @@ func TestPollLoginWithoutExistingFileUsesDefaultCanonicalName(t *testing.T) {
 
 func TestPollLoginFallsBackWhenHostAuthListFails(t *testing.T) {
 	stubLoginPollHostAuth(t, nil, nil, errors.New("host auth list unavailable"))
-
 	ad := runMockLoginPoll(t, "relogin-list-fail", "u-list-fail")
-	if ad.FileName != "workbuddy-u-list-fail.json" {
-		t.Fatalf("FileName = %q, want default workbuddy-u-list-fail.json", ad.FileName)
+	if ad.FileName != "workbuddy-u-list-f.json" {
+		t.Fatalf("FileName = %q, want default workbuddy-u-list-f.json", ad.FileName)
 	}
 	if ad.ID != "" || ad.Disabled {
 		t.Fatalf("fallback ID=%q disabled=%v, want empty/false", ad.ID, ad.Disabled)

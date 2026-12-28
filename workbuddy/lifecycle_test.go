@@ -359,8 +359,12 @@ func TestListEntryMatchesUID(t *testing.T) {
 		{"id exact", pluginapi.HostAuthFileEntry{ID: want}, true},
 		{"basename id", pluginapi.HostAuthFileEntry{Name: "workbuddy-" + uid}, true},
 		{"case", pluginapi.HostAuthFileEntry{Name: strings.ToUpper(want)}, true},
+		{"short UID with identity", pluginapi.HostAuthFileEntry{Name: "workbuddy-00e26541-user_example.com.json"}, true},
+		{"short UID in ID", pluginapi.HostAuthFileEntry{ID: "WORKBUDDY-00E26541-123456-2.JSON"}, true},
+		{"short UID only", pluginapi.HostAuthFileEntry{Name: "workbuddy-00e26541.json"}, true},
 		{"other uid", pluginapi.HostAuthFileEntry{Name: "workbuddy-other.json"}, false},
-		{"legacy bare", pluginapi.HostAuthFileEntry{Name: "workbuddy.json"}, false},
+		{"different prefix boundary", pluginapi.HostAuthFileEntry{Name: "workbuddy-00e265410-user.json"}, false},
+		{"legacy bare needs content", pluginapi.HostAuthFileEntry{Name: "workbuddy.json"}, false},
 		{"empty uid", pluginapi.HostAuthFileEntry{Name: want}, false},
 	}
 	for _, tc := range cases {
@@ -368,9 +372,101 @@ func TestListEntryMatchesUID(t *testing.T) {
 		if tc.name == "empty uid" {
 			u = ""
 		}
-		got := listEntryMatchesUID(tc.f, u, want)
+		got := listEntryMatchesUID(tc.f, u)
 		if got != tc.want {
 			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestDeleteAuthWithoutPhysicalPathKeepsExistingName(t *testing.T) {
+	oldGet, oldPersist := lifecycleHostAuthGetPhysical, lifecyclePersistMigrate
+	t.Cleanup(func() {
+		lifecycleHostAuthGetPhysical, lifecyclePersistMigrate = oldGet, oldPersist
+	})
+	const id = "test-delete-pathless"
+	t.Cleanup(func() { lifecycleState.Delete(id) })
+	sa := identityTestAuth(testIdentityUID, "", "user@example.test")
+	for _, name := range []string{"", "workbuddy.json"} {
+		lifecycleHostAuthGetPhysical = func(string) (*hostAuthPhysical, error) {
+			return &hostAuthPhysical{Name: name, JSON: mustJSON(sa)}, nil
+		}
+		calls := 0
+		lifecyclePersistMigrate = func(got, path, legacy string, raw []byte) error {
+			calls++
+			if got != name || path != "" || legacy != "" || !parseDisabledFromAuthJSON(raw) {
+				t.Error("pathless fallback must disable the reported file in place")
+			}
+			return nil
+		}
+		err := deleteAuth(id, id, sa)
+		if name == "" && (err == nil || calls != 0) {
+			t.Errorf("unnamed auth must not save: err=%v calls=%d", err, calls)
+		} else if name != "" && (err != nil || calls != 1) {
+			t.Errorf("named auth must be disabled in place: err=%v calls=%d", err, calls)
+		}
+	}
+}
+
+func TestDeleteAuthWithoutPathVerifiesCandidateUID(t *testing.T) {
+	oldGet, oldPersist, oldDir := lifecycleHostAuthGetPhysical, lifecyclePersistMigrate, lifecyclePeerAuthDir
+	t.Cleanup(func() {
+		lifecycleHostAuthGetPhysical, lifecyclePersistMigrate, lifecyclePeerAuthDir = oldGet, oldPersist, oldDir
+	})
+	const name = "workbuddy-abcd1234-user_example.test.json"
+	const id = "test-delete-pathless-candidate"
+	t.Cleanup(func() { lifecycleState.Delete(id) })
+	sa := identityTestAuth(testIdentityUID, "", "user@example.test")
+	lifecycleHostAuthGetPhysical = func(string) (*hostAuthPhysical, error) {
+		return &hostAuthPhysical{Name: name, JSON: mustJSON(sa)}, nil
+	}
+	for _, tc := range []struct {
+		name, candidateUID string
+		wantRefusal        bool
+		wantSaves          int
+	}{
+		{name: "different UID", candidateUID: "another-account", wantRefusal: true},
+		{name: "same UID", candidateUID: testIdentityUID},
+		{name: "missing candidate", wantSaves: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			lifecyclePeerAuthDir = func() string { return dir }
+			candidate := filepath.Join(dir, name)
+			var original []byte
+			if tc.candidateUID != "" {
+				original = mustJSON(identityTestAuth(tc.candidateUID, "", "user@example.test"))
+				if err := os.WriteFile(candidate, original, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			saves := 0
+			lifecyclePersistMigrate = func(got, path, legacy string, raw []byte) error {
+				saves++
+				if got != name || path != "" || legacy != "" || !parseDisabledFromAuthJSON(raw) {
+					t.Error("missing candidate must disable the reported file in place")
+				}
+				return nil
+			}
+			err := deleteAuth(id, id, sa)
+			if tc.wantRefusal {
+				if err == nil || !strings.Contains(err.Error(), "UID could not be verified") {
+					t.Errorf("expected a UID error, got %v", err)
+				}
+				if got, err := os.ReadFile(candidate); err != nil || string(got) != string(original) {
+					t.Error("candidate with another UID must remain untouched")
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(candidate); !os.IsNotExist(err) {
+					t.Errorf("expected no candidate file, got stat error %v", err)
+				}
+			}
+			if saves != tc.wantSaves {
+				t.Errorf("saves=%d, want %d", saves, tc.wantSaves)
+			}
+		})
 	}
 }

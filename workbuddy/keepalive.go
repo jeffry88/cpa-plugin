@@ -186,23 +186,30 @@ func refreshOneAuthUnlockedWithCallback(authIndex, authID, callbackID string) (s
 	return "refreshed", nil
 }
 
-// persistAuthTokens writes the updated credential back through the host API.
-// The host's file watcher reloads it; we deliberately do NOT dual-write the
-// physical path (same rule as hostAuthPersist).
+// persistAuthTokens recomputes the display identity from the updated token.
+// The host's file watcher reloads the save; any eligible legacy rename uses
+// the same write-before-delete path as lifecycle reconciliation.
 func persistAuthTokens(authIndex string, sa *storedAuth) error {
 	phys, err := hostAuthGetPhysical(authIndex)
 	if err != nil {
 		return err
 	}
-	name := phys.Name
-	if name == "" {
-		name = authFileNameFor(sa)
+	return persistRefreshedAuth(phys, sa, hostAuthPersistMigrate)
+}
+
+func persistRefreshedAuth(phys *hostAuthPhysical, sa *storedAuth, persist func(string, string, string, []byte) error) error {
+	// Re-login may have replaced the record while the refresh was in flight.
+	if stored, err := parseStored(phys.JSON); err == nil && sa != nil {
+		if uid := strings.TrimSpace(stored.Account.UID); uid != "" && uid != strings.TrimSpace(sa.Account.UID) {
+			return fmt.Errorf("auth UID changed during refresh; refusing to persist tokens")
+		}
 	}
+	name, path, legacyPath := resolveAuthFileTarget(sa, phys)
 	raw, err := buildRefreshedAuthJSON(phys.JSON, sa)
 	if err != nil {
 		return err
 	}
-	return hostAuthSaveJSON(name, raw)
+	return persist(name, path, legacyPath, raw)
 }
 
 // markSessionDead flags an auth disabled via the host's standard `disabled`

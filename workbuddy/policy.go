@@ -723,6 +723,52 @@ func jwtGivenName(accessToken string) string {
 	return strings.TrimSpace(claims.GivenName)
 }
 
+// jwtPreferredUsername reads a display-only claim, not an authentication claim.
+func jwtPreferredUsername(accessToken string) string {
+	parts := strings.SplitN(accessToken, ".", 4)
+	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" {
+		return ""
+	}
+	payload := parts[1]
+	encoding := base64.RawURLEncoding
+	if strings.HasSuffix(payload, "=") {
+		encoding = base64.URLEncoding
+	}
+	raw, err := encoding.DecodeString(payload)
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		PreferredUsername string `json:"preferred_username"`
+	}
+	if json.Unmarshal(raw, &claims) != nil {
+		return ""
+	}
+	return strings.TrimSpace(claims.PreferredUsername)
+}
+
+// accountEmailFor supplies the host's card title. For CN accounts this can be
+// a nickname and phone number, not an email address.
+func accountEmailFor(sa *storedAuth) string {
+	if sa == nil {
+		return ""
+	}
+	username := jwtPreferredUsername(sa.Auth.AccessToken)
+	if strings.Contains(username, "@") {
+		return username
+	}
+	if nick := strings.TrimSpace(sa.Account.Nickname); nick != "" {
+		if username != "" {
+			return nick + " (" + username + ")"
+		}
+		return nick
+	}
+	if username != "" {
+		return username
+	}
+	return accountUIDPrefix(sa.Account.UID)
+}
+
 // jwtExpiry returns the exp claim of an access token, or the zero time when the
 // token has no readable exp.
 func jwtExpiry(accessToken string) time.Time {

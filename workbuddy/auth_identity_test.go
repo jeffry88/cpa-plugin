@@ -131,16 +131,12 @@ func TestToAuthDataForRefresh_EmptyFileNameAndID(t *testing.T) {
 }
 
 func TestToAuthData_LoginImportStillSetsUIDFileName(t *testing.T) {
-	// New accounts (login/import) intentionally use workbuddy-<uid>.json
-	sa := &storedAuth{
-		Auth:    storedTokens{AccessToken: "a", RefreshToken: "r", Domain: "www.workbuddy.ai"},
-		Account: storedAccount{UID: "abc-uid", Nickname: "bob"},
-	}
+	sa := identityTestAuth(testIdentityUID, "bob", "user@example.test")
 	ad := toAuthData(sa)
-	if ad.ID != "abc-uid" {
-		t.Fatalf("login ID=%q want uid", ad.ID)
+	if ad.ID != testIdentityUID {
+		t.Fatalf("login ID=%q want full uid", ad.ID)
 	}
-	if ad.FileName != "workbuddy-abc-uid.json" {
+	if ad.FileName != "workbuddy-abcd1234-user_example.test.json" {
 		t.Fatalf("login FileName=%q", ad.FileName)
 	}
 }

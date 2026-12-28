@@ -10,7 +10,7 @@ built-in management dashboard.
 
 ## Features
 
-- **OAuth login** — multi-account `workbuddy-<uid>.json` auth files via the
+- **OAuth login** — multi-account `workbuddy-<uid8>-<identity>.json` auth files via the
   host's auth store. CN and Global realms share one plugin, one config block.
   `oauth_client_mode` picks the login channel: `cli` (default), `workbuddy`
   (CN desktop: `platform=workbuddy` on `copilot.tencent.com`), or
@@ -79,8 +79,14 @@ plugins:
 
 Open the WorkBuddy panel from CPA's sidebar (or hit
 `/v0/resource/plugins/workbuddy/panel` directly) and click **登录** to start
-the OAuth flow. Repeat for each account you want to add — the plugin writes
-one `workbuddy-<uid>.json` per account to the auth store.
+the OAuth flow. Repeat for each account you want to add. New accounts are saved
+as `workbuddy-<uid8>-<identity>.json`, where `uid8` is the first eight characters
+of the UID and `identity` is the filename-safe login name. Without a usable
+identity, the name is `workbuddy-<uid8>.json`. The CPA auth card title uses the
+top-level `email` field to show the Global email or CN nickname and phone number
+when available. Signing in again keeps the existing filename. Eligible legacy
+files migrate during lifecycle or keepalive writes when the new name is free;
+the auth ID changes and its usage/cooldown state resets.
 
 ### 4. Use it
 
