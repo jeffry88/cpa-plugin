@@ -752,5 +752,10 @@ func enrichAuthMetadata(sa *storedAuth, cr *creditsSummary, disabled bool) map[s
 	if email := accountEmailFor(sa); email != "" {
 		meta["email"] = email
 	}
+	// CPA binds targeted OAuth recovery to top-level account_id. The display
+	// email alone can be shared by different WorkBuddy accounts.
+	if uid := accountIDFor(sa); uid != "" {
+		meta["account_id"] = uid
+	}
 	return meta
 }

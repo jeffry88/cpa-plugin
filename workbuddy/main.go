@@ -362,7 +362,7 @@ type registrationCapability struct {
 }
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "0.13.5"
+var version = "0.13.6"
 
 func wbRegistration() registration {
 	return registration{
@@ -781,8 +781,8 @@ func parseAuthMetadataCarrier(raw []byte) map[string]any {
 // toAuthDataOpts builds AuthData with optional credits snapshot and disabled flag.
 // carrier is the auth record the host already holds (from AuthRefreshRequest or
 // AuthParseRequest); when present, its user-owned metadata (weight, priority,
-// proxy_url, prefix, headers, request_retry, note…) is merged in so the host's
-// Save path does not overwrite it with the plugin's small Metadata map.
+// proxy_url, prefix, headers, request_retry, note…) is merged in so the host
+// does not discard those settings on save.
 func toAuthDataOpts(sa *storedAuth, cr *creditsSummary, disabled bool, carrier map[string]any) pluginapi.AuthData {
 	storage, _ := json.Marshal(sa)
 	id := providerName
@@ -793,13 +793,26 @@ func toAuthDataOpts(sa *storedAuth, cr *creditsSummary, disabled bool, carrier m
 	}
 	label := labelForAuth(sa)
 	meta := enrichAuthMetadata(sa, cr, disabled)
-	// Plugin-owned keys stay authoritative. In particular, a refresh carrier
-	// can contain a previously saved email; never copy it, even when the new
-	// identity is empty. User configuration is still carried through untouched.
+	// The host fills missing Metadata keys from the old file, then overlays
+	// Metadata on StorageJSON when saving. Supply both credential blocks from
+	// the new storage so the old ones cannot win during re-login or refresh.
+	if sa != nil {
+		var credentials map[string]any
+		if err := json.Unmarshal(storage, &credentials); err == nil {
+			meta["auth"] = credentials["auth"]
+			meta["account"] = credentials["account"]
+		}
+	}
+	// Never take plugin-owned credentials or identity from an older carrier,
+	// even when they're absent from the new metadata.
 	meta["note"] = displayNote(sa, cr, disabled)
 	meta["disabled"] = disabled
 	for key, value := range carrier {
-		if _, pluginOwned := meta[key]; pluginOwned || key == "email" {
+		switch key {
+		case "email", "account_id", "auth", "account":
+			continue
+		}
+		if _, pluginOwned := meta[key]; pluginOwned {
 			continue
 		}
 		meta[key] = value

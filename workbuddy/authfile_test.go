@@ -162,13 +162,116 @@ func TestAuthIdentityEmailInJSONAndMetadata(t *testing.T) {
 	}
 }
 
+func TestAuthFileWritersBackfillAndClearAccountID(t *testing.T) {
+	const legacy = `{"type":"workbuddy","weight":5,"custom":{"kept":true},"auth":{"accessToken":"at"},"account":{"uid":"ABCD1234-1234-5678-9abc-123456789abc"}}`
+	const stale = `{"type":"workbuddy","weight":5,"custom":{"kept":true},"account_id":"stale"}`
+	for _, writer := range []struct {
+		name  string
+		build func([]byte, *storedAuth) ([]byte, error)
+	}{
+		{"lifecycle", func(raw []byte, sa *storedAuth) ([]byte, error) {
+			return buildAuthFileJSON(raw, sa, false, "", map[string]any{"account_id": "untrusted-extra"})
+		}},
+		{"refresh", buildRefreshedAuthJSON},
+	} {
+		for _, tc := range []struct {
+			name, input, uid, want string
+		}{
+			{"backfill", legacy, testIdentityUID, testIdentityUID},
+			{"replace", stale, " " + testIdentityUID + " ", testIdentityUID},
+			{"remove for blank UID", stale, " ", ""},
+		} {
+			t.Run(writer.name+"/"+tc.name, func(t *testing.T) {
+				raw, err := writer.build([]byte(tc.input), identityTestAuth(tc.uid, "nick", ""))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc map[string]any
+				if err := json.Unmarshal(raw, &doc); err != nil {
+					t.Fatal(err)
+				}
+				if got, exists := doc["account_id"]; exists != (tc.want != "") || exists && got != tc.want {
+					t.Errorf("account_id = %v (exists=%t), want %q if nonempty", got, exists, tc.want)
+				}
+				custom, _ := doc["custom"].(map[string]any)
+				if doc["type"] != providerName || doc["weight"] != float64(5) || custom["kept"] != true {
+					t.Error("writer removed unrelated top-level fields")
+				}
+			})
+		}
+	}
+}
+
+func TestLegacyJWTSubjectAccountIDInFilesAndMetadata(t *testing.T) {
+	const stale = `{"weight":5,"account_id":"stale"}`
+	for _, tc := range []struct{ name, uid, token, want string }{
+		{"subject fallback", "", identityTestJWT(`{"sub":" ` + testIdentityUID + ` "}`), testIdentityUID},
+		{"no subject", "", identityTestJWT(`{"preferred_username":"alias"}`), ""},
+		{"blank subject", " ", identityTestJWT(`{"sub":" "}`), ""},
+		{"non-string subject", "", identityTestJWT(`{"sub":123}`), ""},
+		{"unparseable claims", "", identityTestJWT(`{"sub":`), ""},
+		{"non-JWT token", "", "opaque-fixture", ""},
+		{"invalid JWT header", "", "!!!." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"different-subject"}`)) + ".sig", ""},
+		{"stored UID wins", " " + testIdentityUID + " ", identityTestJWT(`{"sub":"different-subject"}`), testIdentityUID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sa := &storedAuth{Auth: storedTokens{AccessToken: tc.token}, Account: storedAccount{UID: tc.uid}}
+			assertAccountID := func(where string, doc map[string]any) {
+				t.Helper()
+				if got, exists := doc["account_id"]; exists != (tc.want != "") || (exists && got != tc.want) {
+					t.Errorf("%s: unexpected account_id presence or value", where)
+				}
+			}
+			assertFile := func(where string, raw []byte, err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatalf("%s: could not write auth file JSON", where)
+				}
+				var doc map[string]any
+				if json.Unmarshal(raw, &doc) != nil {
+					t.Fatalf("%s: invalid auth file JSON", where)
+				}
+				assertAccountID(where, doc)
+			}
+			raw, err := buildAuthFileJSON([]byte(stale), sa, false, "", map[string]any{"account_id": "stale-extra"})
+			assertFile("lifecycle", raw, err)
+			raw, err = buildRefreshedAuthJSON([]byte(stale), sa)
+			assertFile("refresh", raw, err)
+			assertAccountID("enriched metadata", enrichAuthMetadata(sa, nil, false))
+			ad := toAuthDataOpts(sa, nil, false, map[string]any{"account_id": "stale-carrier"})
+			assertAccountID("AuthData metadata", ad.Metadata)
+		})
+	}
+}
+
+func TestLoginPollMatchesLegacyFileByJWTSubject(t *testing.T) {
+	for _, tc := range []struct{ name, subject, wantFile string }{
+		{"same account", testIdentityUID, authFileName},
+		{"different account with same display name", "different-subject", "workbuddy-abcd1234.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := &storedAuth{
+				Auth:    storedTokens{AccessToken: identityTestJWT(string(mustJSON(map[string]string{"sub": tc.subject})))},
+				Account: storedAccount{Nickname: "same-name"},
+			}
+			stubLoginPollHostAuth(t,
+				[]pluginapi.HostAuthFileEntry{{AuthIndex: "idx", Name: authFileName}},
+				map[string]string{"idx": string(mustJSON(stored))}, nil)
+			ad, err := toAuthDataForLoginPollUpdatingExisting(identityTestAuth(testIdentityUID, "same-name", ""))
+			if err != nil || ad.FileName != tc.wantFile {
+				t.Errorf("re-login chose the wrong file: got %q, want %q", ad.FileName, tc.wantFile)
+			}
+		})
+	}
+}
+
 func TestLoginPollKeepsExistingIdentifiedFileName(t *testing.T) {
 	const existing = "workbuddy-abcd1234-Old_example.test.json"
 	stubLoginPollHostAuth(t,
 		[]pluginapi.HostAuthFileEntry{{AuthIndex: "idx", Name: existing}},
 		map[string]string{"idx": string(mustJSON(identityTestAuth(testIdentityUID, "", "Old@example.test")))}, nil)
-	ad := toAuthDataForLoginPollUpdatingExisting(identityTestAuth(testIdentityUID, "", "New@example.test"))
-	if ad.FileName != existing || ad.ID != "" || ad.Metadata["email"] != "New@example.test" {
+	ad, err := toAuthDataForLoginPollUpdatingExisting(identityTestAuth(testIdentityUID, "", "New@example.test"))
+	if err != nil || ad.FileName != existing || ad.ID != "" || ad.Metadata["email"] != "New@example.test" {
 		t.Errorf("re-login did not preserve path and update presentation metadata")
 	}
 }
@@ -299,11 +402,11 @@ func TestLoginPollOccupancyFallsBackToPathBasename(t *testing.T) {
 		{Name: "different.json", Path: filepath.Join(dir, "workbuddy-abcd1234-user_example.test-3.json")},
 		{Name: " ", Path: " "},
 	}, nil, nil)
-	if ad := toAuthDataForLoginPollUpdatingExisting(sa); ad.FileName != "workbuddy-abcd1234-user_example.test-3.json" {
+	if ad, err := toAuthDataForLoginPollUpdatingExisting(sa); err != nil || ad.FileName != "workbuddy-abcd1234-user_example.test-3.json" {
 		t.Errorf("fallback filename = %q, want third candidate", ad.FileName)
 	}
-	_, occupied := resolveLoginPollExisting(sa)
-	if len(occupied) != 3 || !occupied[canonical] || !occupied[strings.ToLower(occupiedSuffix)] || !occupied["different.json"] {
+	_, occupied, err := resolveLoginPollExisting(sa)
+	if err != nil || len(occupied) != 3 || !occupied[canonical] || !occupied[strings.ToLower(occupiedSuffix)] || !occupied["different.json"] {
 		t.Errorf("unexpected occupied names: %v", occupied)
 	}
 }

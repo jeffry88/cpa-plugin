@@ -94,6 +94,27 @@ func TestHandleParseAuth_LegacyWorkbuddyJSON_KeepsHostFileName(t *testing.T) {
 	}
 }
 
+func TestHandleParseAuthReturnsMatchingCredentialMetadata(t *testing.T) {
+	const uid = "00e26541-1884-4916-9c26-253a325d64ac"
+	out, err := handleParseAuth(mustJSON(pluginapi.AuthParseRequest{
+		FileName: "workbuddy-00e26541.json",
+		RawJSON:  sampleNestedAuthJSON(uid),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := decodeParseAuth(t, out)
+	if !resp.Handled {
+		t.Fatal("expected valid WorkBuddy auth to be handled")
+	}
+	assertCredentialMetadataMatchesStorage(t, resp.Auth)
+	var stored storedAuth
+	if err := json.Unmarshal(resp.Auth.StorageJSON, &stored); err != nil || stored.Account.UID != uid ||
+		stored.Auth.AccessToken != "at" || stored.Auth.RefreshToken != "rt" || stored.Auth.ExpiresAt != 9999999999 {
+		t.Error("parse did not retain the file's credentials in storage")
+	}
+}
+
 func TestHandleParseAuth_UnhandledForNonWorkbuddy(t *testing.T) {
 	req := pluginapi.AuthParseRequest{
 		Provider: "codex",

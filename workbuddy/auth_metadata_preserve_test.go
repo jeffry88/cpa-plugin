@@ -2,7 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 // The host rewrites an auth file from the plugin's returned Metadata map: any
@@ -75,7 +78,7 @@ func TestParseAuthCarrierKeepsOnlyUserOwnedKeys(t *testing.T) {
 		"note":"CN · 余1 已用2 池3",
 		"weight":5,"priority":1,"proxy_url":"http://p:1","prefix":"wb",
 		"headers":{"X-Test":"1"},"request_retry":3,"websockets":true,
-		"auth":{"accessToken":"secret","refreshToken":"secret"},"account":{"uid":"u1"}
+		"auth":{"accessToken":"secret","refreshToken":"secret"},"account":{"uid":"u1"},"account_id":"stale"
 	}`)
 	carrier := parseAuthMetadataCarrier(raw)
 	for _, key := range []string{"weight", "priority", "proxy_url", "prefix", "headers", "request_retry", "websockets", "note"} {
@@ -83,7 +86,7 @@ func TestParseAuthCarrierKeepsOnlyUserOwnedKeys(t *testing.T) {
 			t.Errorf("carrier lost %q", key)
 		}
 	}
-	for _, key := range []string{"auth", "account", "type", "provider", "logo", "disabled"} {
+	for _, key := range []string{"auth", "account", "account_id", "type", "provider", "logo", "disabled"} {
 		if _, ok := carrier[key]; ok {
 			t.Errorf("carrier must not carry %q", key)
 		}
@@ -107,5 +110,66 @@ func TestParseAuthCarrierRoundTripsThroughAuthData(t *testing.T) {
 	second := parseAuthMetadataCarrier(encoded)
 	if second["weight"] != float64(9) || second["proxy_url"] != "http://p:2" {
 		t.Fatalf("second pass lost user config: %#v", second)
+	}
+}
+
+func assertCredentialMetadataMatchesStorage(t *testing.T, ad pluginapi.AuthData) {
+	t.Helper()
+	var storage map[string]any
+	if err := json.Unmarshal(ad.StorageJSON, &storage); err != nil {
+		t.Fatal("invalid StorageJSON")
+	}
+	for _, key := range []string{"auth", "account"} {
+		block, ok := ad.Metadata[key].(map[string]any)
+		if !ok || !reflect.DeepEqual(block, storage[key]) {
+			t.Errorf("Metadata[%q] is not an object identical to StorageJSON", key)
+		}
+	}
+}
+
+func TestRefreshMetadataKeepsNewCredentialBlocks(t *testing.T) {
+	sa := &storedAuth{
+		Auth:    storedTokens{AccessToken: "new-at", RefreshToken: "new-rt", ExpiresAt: 456, Domain: "www.codebuddy.cn"},
+		Account: storedAccount{UID: " " + testIdentityUID + " ", Nickname: "new-nick"},
+	}
+	carrier := map[string]any{
+		"auth":       map[string]any{"accessToken": "old-at", "refreshToken": "old-rt", "expiresAt": float64(123)},
+		"account":    map[string]any{"uid": "u1", "nickname": "old-nick", "enterpriseId": "old-enterprise"},
+		"account_id": "old-uid",
+		"weight":     float64(7),
+	}
+	ad := toAuthDataForRefresh(sa, carrier)
+	assertCredentialMetadataMatchesStorage(t, ad)
+	if ad.Metadata["account_id"] != testIdentityUID {
+		t.Error("refresh metadata did not keep the full, trimmed UID")
+	}
+	var stored storedAuth
+	if err := json.Unmarshal(ad.StorageJSON, &stored); err != nil || stored != *sa {
+		t.Error("refresh storage did not retain the new credentials")
+	}
+	account, _ := ad.Metadata["account"].(map[string]any)
+	if account["enterpriseId"] != "" {
+		t.Error("refresh metadata must retain an explicitly empty enterpriseId")
+	}
+	if ad.Metadata["weight"] != float64(7) {
+		t.Error("refresh lost a user-configured field")
+	}
+}
+
+func TestAuthDataWithoutStoredAuthRejectsCredentialCarrier(t *testing.T) {
+	ad := toAuthDataOpts(nil, nil, false, map[string]any{
+		"auth":       map[string]any{"accessToken": "old-at"},
+		"account":    map[string]any{"uid": "old-uid"},
+		"account_id": "old-uid",
+		"email":      "old@example.test",
+		"weight":     float64(7),
+	})
+	for _, key := range []string{"auth", "account", "account_id", "email"} {
+		if _, ok := ad.Metadata[key]; ok {
+			t.Errorf("nil stored auth must not adopt carrier key %q", key)
+		}
+	}
+	if string(ad.StorageJSON) != "null" || ad.Metadata["weight"] != float64(7) {
+		t.Error("nil stored auth changed the storage or user metadata contract")
 	}
 }

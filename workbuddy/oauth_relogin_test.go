@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -55,7 +56,7 @@ func stubLoginPollHostAuth(t *testing.T, files []pluginapi.HostAuthFileEntry, ph
 	})
 	return st
 }
-func runMockLoginPoll(t *testing.T, state, uid string) pluginapi.AuthData {
+func mockLoginPollResult(t *testing.T, state, uid string) ([]byte, error) {
 	t.Helper()
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		body := `{"code":0,"data":{"accessToken":"new-at","refreshToken":"new-rt","expiresIn":3600}}`
@@ -72,7 +73,12 @@ func runMockLoginPoll(t *testing.T, state, uid string) pluginapi.AuthData {
 	loginStates.Store(state, &loginCtx{client: client, expires: time.Now().Add(time.Minute)})
 	t.Cleanup(func() { loginStates.Delete(state) })
 
-	raw, err := handlePollLogin(mustJSON(map[string]any{"state": state}))
+	return handlePollLogin(mustJSON(map[string]any{"state": state}))
+}
+
+func runMockLoginPoll(t *testing.T, state, uid string) pluginapi.AuthData {
+	t.Helper()
+	raw, err := mockLoginPollResult(t, state, uid)
 	if err != nil {
 		t.Fatalf("handlePollLogin: %v", err)
 	}
@@ -130,6 +136,138 @@ func TestPollLoginOverwritesExistingCanonicalFilePreservingMetadata(t *testing.T
 	}
 }
 
+func TestTargetedOAuthRecoveryRejectsDifferentUIDWithSameDisplayName(t *testing.T) {
+	const (
+		targetUID = "abcd1234-1234-5678-9abc-123456789abc"
+		otherUID  = "abcd1234-1234-5678-9abc-23456789abcd"
+		fileName  = "workbuddy-abcd1234.json"
+	)
+	// Parse a legacy file (no top-level account_id) to model the watched
+	// in-memory auth record available to the host when recovery starts.
+	legacy := sampleNestedAuthJSON(targetUID)
+	raw, err := handleParseAuth(mustJSON(pluginapi.AuthParseRequest{FileName: fileName, RawJSON: legacy}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := decodeParseAuth(t, raw)
+	if !target.Handled || target.Auth.Metadata["account_id"] != targetUID {
+		t.Fatal("parsed legacy target did not expose its full UID")
+	}
+	stubLoginPollHostAuth(t,
+		[]pluginapi.HostAuthFileEntry{{AuthIndex: "target", Name: fileName, Type: providerName}},
+		map[string]string{"target": string(legacy)}, nil)
+	other := runMockLoginPoll(t, "recovery-other-uid", otherUID)
+	same := runMockLoginPoll(t, "recovery-same-uid", targetUID)
+	if other.Metadata["account_id"] != otherUID || same.Metadata["account_id"] != targetUID {
+		t.Fatal("OAuth poll did not expose the full authenticated UID")
+	}
+	if target.Auth.Metadata["email"] != "nick" || other.Metadata["email"] != "nick" || same.Metadata["email"] != "nick" {
+		t.Fatal("fixture must have matching display identities")
+	}
+	if other.FileName != "workbuddy-abcd1234-2.json" || same.FileName != fileName {
+		t.Fatal("expected both UIDs to resolve the same canonical name before collision handling")
+	}
+	// CPA v8.1.39 matchesOAuthRecoveryTargetWithOrg for WorkBuddy with a
+	// nonempty target email and no organization requirement. The host can
+	// overwrite the plugin's filename choice if this check passes.
+	matches := func(target, candidate pluginapi.AuthData) bool {
+		uid, _ := target.Metadata["account_id"].(string)
+		gotUID, _ := candidate.Metadata["account_id"].(string)
+		email, _ := target.Metadata["email"].(string)
+		gotEmail, _ := candidate.Metadata["email"].(string)
+		return (uid == "" || strings.EqualFold(uid, gotUID)) && strings.EqualFold(email, gotEmail)
+	}
+	if matches(target.Auth, other) || !matches(target.Auth, same) {
+		t.Fatal("targeted recovery must reject the other UID and accept the original UID")
+	}
+	emailOnly := target.Auth
+	emailOnly.Metadata = maps.Clone(target.Auth.Metadata)
+	delete(emailOnly.Metadata, "account_id")
+	if !matches(emailOnly, other) {
+		t.Fatal("without account_id, same display identity would pass the host check")
+	}
+}
+
+func TestPollLoginHostMergePersistsNewCredentialBlocks(t *testing.T) {
+	oldFile := `{"type":"workbuddy","disabled":true,"auth":{"accessToken":"old-at","refreshToken":"old-rt","expiresAt":1},"account":{"uid":"u1","nickname":"old-nick","enterpriseId":"old-enterprise"},"weight":5}`
+	stubLoginPollHostAuth(t,
+		[]pluginapi.HostAuthFileEntry{{AuthIndex: "idx-1", ID: "workbuddy-u1.json", Name: "workbuddy-u1.json", Type: "workbuddy", Disabled: true}},
+		map[string]string{"idx-1": oldFile}, nil)
+	minExpiry := time.Now().Add(time.Hour).Unix()
+	ad := runMockLoginPoll(t, "relogin-host-merge", "u1")
+	maxExpiry := time.Now().Add(time.Hour).Unix()
+	var loggedIn storedAuth
+	if err := json.Unmarshal(ad.StorageJSON, &loggedIn); err != nil {
+		t.Fatal("invalid login storage")
+	}
+	if loggedIn.Auth.ExpiresAt < minExpiry || loggedIn.Auth.ExpiresAt > maxExpiry {
+		t.Error("login expiry is outside the expected one-hour window")
+	}
+	if ad.FileName != "workbuddy-u1.json" {
+		t.Fatalf("FileName = %q, want same file for re-login", ad.FileName)
+	}
+	assertCredentialMetadataMatchesStorage(t, ad)
+	var existing map[string]any
+	if err := json.Unmarshal([]byte(oldFile), &existing); err != nil {
+		t.Fatal("invalid old auth fixture")
+	}
+	for _, tc := range []struct {
+		name                 string
+		legacy               bool
+		access, refresh      string
+		nickname, enterprise string
+	}{
+		{name: "0.13.5", legacy: true, access: "old-at", refresh: "old-rt", nickname: "old-nick", enterprise: "old-enterprise"},
+		{name: "0.13.6", access: "new-at", refresh: "new-rt", nickname: "nick"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := maps.Clone(ad.Metadata)
+			if tc.legacy {
+				delete(meta, "auth")
+				delete(meta, "account")
+				delete(meta, "account_id")
+			}
+			// CPA v8.1.39 MergeExistingAuthMetadata: the old top-level fields
+			// in this fixture are copied only if the new metadata lacks them.
+			for key, value := range existing {
+				if _, set := meta[key]; !set {
+					meta[key] = value
+				}
+			}
+			// pluginTokenStorage.mergedStorageJSON overlays metadata on top
+			// of StorageJSON before serializing the file.
+			var storage map[string]any
+			if err := json.Unmarshal(ad.StorageJSON, &storage); err != nil {
+				t.Fatal("invalid login storage")
+			}
+			maps.Copy(storage, meta)
+			raw, err := json.Marshal(storage)
+			if err != nil {
+				t.Fatal("cannot serialize simulated host storage")
+			}
+			var saved storedAuth
+			if err := json.Unmarshal(raw, &saved); err != nil {
+				t.Fatal("invalid simulated host storage")
+			}
+			wantExpiry := loggedIn.Auth.ExpiresAt
+			if tc.legacy {
+				wantExpiry = 1
+			} else if storage["account_id"] != "u1" {
+				t.Error("host did not write account_id at the top level")
+			}
+			if saved.Auth.AccessToken != tc.access || saved.Auth.RefreshToken != tc.refresh || saved.Auth.ExpiresAt != wantExpiry {
+				t.Error("host wrote the wrong token pair or expiry")
+			}
+			if saved.Account.UID != "u1" || saved.Account.Nickname != tc.nickname || saved.Account.EnterpriseID != tc.enterprise {
+				t.Error("host wrote the wrong account block")
+			}
+			if storage["disabled"] != false || storage["weight"] != float64(5) {
+				t.Error("host did not re-enable the credential or preserve user metadata")
+			}
+		})
+	}
+}
+
 func TestPollLoginOverwritesExistingLegacyWorkbuddyFile(t *testing.T) {
 	existingJSON := `{"type":"workbuddy","disabled":true,"note":"Session revoked: re-login required","weight":7,"auth":{"accessToken":"old-at"},"account":{"uid":"u-legacy"}}`
 	stubLoginPollHostAuth(t,
@@ -159,14 +297,26 @@ func TestPollLoginWithoutExistingFileUsesDefaultCanonicalName(t *testing.T) {
 	}
 }
 
-func TestPollLoginFallsBackWhenHostAuthListFails(t *testing.T) {
-	stubLoginPollHostAuth(t, nil, nil, errors.New("host auth list unavailable"))
-	ad := runMockLoginPoll(t, "relogin-list-fail", "u-list-fail")
-	if ad.FileName != "workbuddy-u-list-f.json" {
-		t.Fatalf("FileName = %q, want default workbuddy-u-list-f.json", ad.FileName)
+func TestPollLoginFailsClosedWhenHostAuthListFails(t *testing.T) {
+	const state = "relogin-list-fail"
+	stub := stubLoginPollHostAuth(t, nil, nil, errors.New("host auth list unavailable"))
+	raw, err := mockLoginPollResult(t, state, "u-list-fail")
+	if err == nil || !strings.Contains(err.Error(), "retry OAuth login") {
+		t.Fatalf("expected retryable login failure, got %v", err)
 	}
-	if ad.ID != "" || ad.Disabled {
-		t.Fatalf("fallback ID=%q disabled=%v, want empty/false", ad.ID, ad.Disabled)
+	if len(raw) != 0 || stub.getCalls != 0 {
+		t.Error("host list failure must not return a savable result or probe files")
+	}
+	if _, exists := loginStates.Load(state); exists {
+		t.Error("failed login session was not closed")
+	}
+}
+
+func TestLoginPollMissingUIDKeepsLegacyFallback(t *testing.T) {
+	stubLoginPollHostAuth(t, nil, nil, errors.New("should not be called without a UID"))
+	ad, err := toAuthDataForLoginPollUpdatingExisting(&storedAuth{Account: storedAccount{UID: " "}})
+	if err != nil || ad.FileName != authFileName || ad.ID != "" {
+		t.Fatalf("expected existing UID-less fallback, got filename=%q ID=%q err=%v", ad.FileName, ad.ID, err)
 	}
 }
 
@@ -183,16 +333,16 @@ func TestLoginPollExistingCandidatePriority(t *testing.T) {
 	stubLoginPollHostAuth(t, allFiles, byIndex, nil)
 	sa := &storedAuth{Account: storedAccount{UID: "u1"}}
 
-	got := existingAuthDataForLoginPoll(sa)
-	if got == nil || got.FileName != "workbuddy-u1.json" || got.Metadata["weight"] != float64(11) {
+	got, _, err := resolveLoginPollExisting(sa)
+	if err != nil || got == nil || got.FileName != "workbuddy-u1.json" || got.Metadata["weight"] != float64(11) {
 		t.Fatalf("expected canonical priority, got %#v", got)
 	}
 
 	// Without canonical, non-legacy custom wins over legacy.
 	files := allFiles[:2]
 	loginPollHostAuthList = func() ([]pluginapi.HostAuthFileEntry, error) { return files, nil }
-	got = existingAuthDataForLoginPoll(sa)
-	if got == nil || got.FileName != "workbuddy-custom.json" {
+	got, _, err = resolveLoginPollExisting(sa)
+	if err != nil || got == nil || got.FileName != "workbuddy-custom.json" || got.Metadata["weight"] != float64(2) {
 		t.Fatalf("expected non-legacy custom over legacy, got %#v", got)
 	}
 }
@@ -345,8 +495,8 @@ func TestPollLoginSkipsOtherProviderEntriesBeforeGetPhysical(t *testing.T) {
 	t.Cleanup(func() { loginPollHostAuthList, loginPollHostAuthGetPhysical = oldList, oldGet })
 
 	sa := &storedAuth{Account: storedAccount{UID: "a1"}}
-	if got := existingAuthDataForLoginPoll(sa); got != nil {
-		t.Fatalf("expected nil, got %#v", got)
+	if got, _, err := resolveLoginPollExisting(sa); got != nil || err != nil {
+		t.Fatalf("expected nil record and error, got record=%t err=%v", got != nil, err)
 	}
 	if getCalls != 0 {
 		t.Fatalf("hostAuthGetPhysical called %d times for other-provider entry", getCalls)

@@ -424,9 +424,13 @@ func handlePollLogin(raw []byte) ([]byte, error) {
 		return nil, fmt.Errorf("poll: %w", err)
 	}
 	loginStates.Delete(state)
+	ad, err := toAuthDataForLoginPollUpdatingExisting(sa)
+	if err != nil {
+		return nil, err
+	}
 	return okEnvelope(pluginapi.AuthLoginPollResponse{
 		Status: pluginapi.AuthLoginStatusSuccess,
-		Auth:   toAuthDataForLoginPollUpdatingExisting(sa),
+		Auth:   ad,
 	})
 }
 
@@ -446,11 +450,14 @@ var (
 // user-owned metadata of an already-stored credential for the same account UID,
 // so re-OAuth overwrites the original (possibly disabled) auth file in place
 // instead of leaving it behind or dropping weight/priority/proxy_url settings.
-// Any lookup failure falls back to the default login-poll AuthData.
-func toAuthDataForLoginPollUpdatingExisting(sa *storedAuth) pluginapi.AuthData {
-	ad, occupied := resolveLoginPollExisting(sa)
+// If the host cannot list auth files, stop rather than guess a filename.
+func toAuthDataForLoginPollUpdatingExisting(sa *storedAuth) (pluginapi.AuthData, error) {
+	ad, occupied, err := resolveLoginPollExisting(sa)
+	if err != nil {
+		return pluginapi.AuthData{}, err
+	}
 	if ad != nil {
-		return *ad
+		return *ad, nil
 	}
 	fallback := toAuthDataForLoginPoll(sa)
 	if occupied != nil {
@@ -458,27 +465,20 @@ func toAuthDataForLoginPollUpdatingExisting(sa *storedAuth) pluginapi.AuthData {
 		// the default canonical name is already taken.
 		fallback.FileName = safeLoginPollFallbackFileName(sa, occupied)
 	}
-	return fallback
-}
-
-func existingAuthDataForLoginPoll(sa *storedAuth) *pluginapi.AuthData {
-	ad, _ := resolveLoginPollExisting(sa)
-	return ad
+	return fallback, nil
 }
 
 // resolveLoginPollExisting returns the existing AuthData to overwrite and the
-// set of lower-cased entry names occupying authDir (nil if host list failed).
-func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]bool) {
-	if sa == nil {
-		return nil, nil
-	}
-	uid := strings.TrimSpace(sa.Account.UID)
+// set of lower-cased entry names occupying authDir. With no account UID, it
+// skips lookup; if listing fails for a known UID, it fails closed.
+func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]bool, error) {
+	uid := accountIDFor(sa)
 	if uid == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	files, err := loginPollHostAuthList()
 	if err != nil {
-		return nil, nil
+		return nil, nil, fmt.Errorf("poll: could not verify existing credential filenames; retry OAuth login")
 	}
 	occupied := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -491,7 +491,7 @@ func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]b
 		}
 	}
 	if len(files) == 0 {
-		return nil, occupied
+		return nil, occupied, nil
 	}
 
 	canonicalName := authFileNameFor(sa)
@@ -535,8 +535,8 @@ func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]b
 		}
 		return isWorkbuddyAuthListName(name)
 	}
-	// tryCandidate reads the physical file and ONLY accepts it when its stored
-	// UID matches uid exactly and names/provider ownership are consistent.
+	// Only reuse a physical file whose account identity matches exactly and
+	// whose names and provider ownership are consistent.
 	tryCandidate := func(f pluginapi.HostAuthFileEntry) *pluginapi.AuthData {
 		if strings.TrimSpace(f.AuthIndex) == "" || !isWBEntry(f) {
 			return nil
@@ -570,7 +570,7 @@ func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]b
 			}
 		}
 		stored, err := parseStored(phys.JSON)
-		if err != nil || strings.TrimSpace(stored.Account.UID) != uid {
+		if err != nil || accountIDFor(stored) != uid {
 			return nil
 		}
 		carrier := parseAuthMetadataCarrier(phys.JSON)
@@ -586,7 +586,7 @@ func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]b
 			continue
 		}
 		if ad := tryCandidate(f); ad != nil {
-			return ad, occupied
+			return ad, occupied, nil
 		}
 	}
 
@@ -614,11 +614,11 @@ func resolveLoginPollExisting(sa *storedAuth) (*pluginapi.AuthData, map[string]b
 				continue
 			}
 			if ad := tryCandidate(f); ad != nil {
-				return ad, occupied
+				return ad, occupied, nil
 			}
 		}
 	}
-	return nil, occupied
+	return nil, occupied, nil
 }
 
 // safeLoginPollFallbackFileName picks the canonical name when free, otherwise

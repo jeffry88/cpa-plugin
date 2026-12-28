@@ -224,6 +224,7 @@ func TestDesktopLoginKeepsStartProfileAndSessionAcrossReconfigure(t *testing.T) 
 		t.Fatal(err)
 	}
 	featureRuntime.Store(cli)
+	stubLoginPollHostAuth(t, nil, nil, nil)
 	if _, err := handlePollLogin(mustJSON(map[string]any{"state": "desktop-login-snapshot"})); err != nil {
 		t.Fatal(err)
 	}

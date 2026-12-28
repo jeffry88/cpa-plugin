@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -57,6 +58,46 @@ func accountUIDPrefix(uid string) string {
 
 func authFileUIDPrefix(uid string) string {
 	return sanitizeUIDForFileName(strings.ToLower(accountUIDPrefix(uid)))
+}
+
+// accountIDFor returns the full upstream identity, not the filename prefix.
+// For legacy files without a UID, read the stored token's subject as metadata,
+// not as proof of authentication.
+func accountIDFor(sa *storedAuth) string {
+	if sa == nil {
+		return ""
+	}
+	if uid := strings.TrimSpace(sa.Account.UID); uid != "" {
+		return uid
+	}
+	parts := strings.SplitN(sa.Auth.AccessToken, ".", 4)
+	if len(parts) != 3 || parts[0] == "" {
+		return ""
+	}
+	decodeSegment := func(segment string) ([]byte, error) {
+		if strings.HasSuffix(segment, "=") {
+			return base64.URLEncoding.DecodeString(segment)
+		}
+		return base64.RawURLEncoding.DecodeString(segment)
+	}
+	header, err := decodeSegment(parts[0])
+	var jwtHeader struct {
+		Algorithm string `json:"alg"`
+	}
+	if err != nil || json.Unmarshal(header, &jwtHeader) != nil || jwtHeader.Algorithm == "" {
+		return ""
+	}
+	payload, err := decodeSegment(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Subject string `json:"sub"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	return strings.TrimSpace(claims.Subject)
 }
 
 // authFileNameFor returns the canonical name for a new credential. Existing
@@ -267,11 +308,16 @@ func buildAuthFileJSON(physical []byte, sa *storedAuth, disabled bool, note stri
 	for k, v := range extra {
 		out[k] = v
 	}
-	// Like AuthData metadata, email is plugin-owned, including when absent.
+	// These identities are plugin-owned, including when absent.
 	if email := accountEmailFor(sa); email != "" {
 		out["email"] = email
 	} else {
 		delete(out, "email")
+	}
+	if uid := accountIDFor(sa); uid != "" {
+		out["account_id"] = uid
+	} else {
+		delete(out, "account_id")
 	}
 	return json.Marshal(out)
 }
@@ -298,6 +344,11 @@ func buildRefreshedAuthJSON(physical []byte, sa *storedAuth) ([]byte, error) {
 		doc["email"], _ = json.Marshal(email)
 	} else {
 		delete(doc, "email")
+	}
+	if uid := accountIDFor(sa); uid != "" {
+		doc["account_id"], _ = json.Marshal(uid)
+	} else {
+		delete(doc, "account_id")
 	}
 	return json.Marshal(doc)
 }

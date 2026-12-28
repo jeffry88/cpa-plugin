@@ -851,6 +851,7 @@ func TestExistingOAuthPollUsesCurrentExplicitProxy(t *testing.T) {
 		return nil, fmt.Errorf("unexpected OAuth path %s", req.URL.Path)
 	})}
 	proxyState.Store(&proxyRoutingState{mode: proxyModeExplicit, client: activeClient})
+	stubLoginPollHostAuth(t, nil, nil, nil)
 
 	if _, err := handlePollLogin(mustJSON(map[string]any{"state": stateID})); err != nil {
 		t.Fatal(err)
